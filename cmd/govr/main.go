@@ -377,9 +377,7 @@ func (a *app) updateFromController(dt float32) {
 	if _, st, ok := vr.Controller(vr.LeftHand); ok && (st.AxisX != 0 || st.AxisY != 0) {
 		forward := mgl32.Vec3{-float32(math.Sin(float64(a.rigYaw))), 0, -float32(math.Cos(float64(a.rigYaw)))}
 		right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
-		// Axis signs are inverted on this device: pushing forward/left reads as
-		// negative on both axes, so the movement vector is negated.
-		move := forward.Mul(-st.AxisY * dt * walkSpeed).Add(right.Mul(-st.AxisX * dt * walkSpeed))
+		move := forward.Mul(st.AxisY * dt * walkSpeed).Add(right.Mul(st.AxisX * dt * walkSpeed))
 		a.rigPos = clampToPlaza(a.rigPos.Add(move))
 	}
 	if _, st, ok := vr.Controller(vr.RightHand); ok {
