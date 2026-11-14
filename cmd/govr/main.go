@@ -68,7 +68,7 @@ type app struct {
 func main() {
 	runtime.LockOSThread()
 
-	modelPath := flag.String("model", "assets/CesiumMan.glb", "glTF/GLB model to display")
+	modelPath := flag.String("model", "assets/RiggedFigure.glb", "glTF/GLB model to display")
 	desktop := flag.Bool("desktop", false, "skip VR and open the desktop preview only")
 	width := flag.Int("width", 1280, "window width")
 	height := flag.Int("height", 800, "window height")
