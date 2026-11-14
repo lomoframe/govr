@@ -98,6 +98,8 @@ func QuitRequested() bool {
 // ControllerState is the subset of controller input govr uses.
 type ControllerState struct {
 	AxisX, AxisY     float32
+	TriggerAxis      float32
+	Raw              uint64
 	Trigger, Grip, A bool
 	Menu, Stick      bool
 }
@@ -108,18 +110,21 @@ func Controller(hand int) (uint32, ControllerState, bool) {
 	if C.govr_vr_controller(C.int(hand), &dev) != 0 {
 		return 0, ControllerState{}, false
 	}
-	var ax, ay C.float
+	var ax, ay, trig C.float
+	var raw C.ulonglong
 	var bits C.uint
-	if C.govr_vr_controller_state(dev, &ax, &ay, &bits) == 0 {
+	if C.govr_vr_controller_state(dev, &ax, &ay, &trig, &raw, &bits) == 0 {
 		return 0, ControllerState{}, false
 	}
 	return uint32(dev), ControllerState{
-		AxisX:   float32(ax),
-		AxisY:   float32(ay),
-		Trigger: bits&1 != 0,
-		Grip:    bits&2 != 0,
-		A:       bits&4 != 0,
-		Menu:    bits&8 != 0,
-		Stick:   bits&16 != 0,
+		AxisX:       float32(ax),
+		AxisY:       float32(ay),
+		TriggerAxis: float32(trig),
+		Raw:         uint64(raw),
+		Trigger:     bits&1 != 0,
+		Grip:        bits&2 != 0,
+		A:           bits&4 != 0,
+		Menu:        bits&8 != 0,
+		Stick:       bits&16 != 0,
 	}, true
 }

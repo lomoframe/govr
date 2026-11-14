@@ -132,5 +132,6 @@ int govr_check_fbo(unsigned int target) { return (int)glCheckFramebufferStatus(t
 void govr_read_pixels(int x, int y, int w, int h, unsigned int format, unsigned int type, void *out) {
     glReadPixels(x, y, w, h, format, type, out);
 }
+void govr_depth_mask(unsigned char on) { glDepthMask(on ? GL_TRUE : GL_FALSE); }
 void govr_flush(void) { glFlush(); }
 unsigned int govr_get_error(void) { return (unsigned int)glGetError(); }

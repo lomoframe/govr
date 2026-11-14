@@ -84,7 +84,16 @@ func BlendFunc(src, dst uint32)        { C.govr_blend_func(C.uint(src), C.uint(d
 func PixelStore(pname uint32, v int32) { C.govr_pixel_store_i(C.uint(pname), C.int(v)) }
 func UseProgram(p uint32)              { C.govr_use_program(C.uint(p)) }
 func Flush()                           { C.govr_flush() }
-func Error() uint32                    { return uint32(C.govr_get_error()) }
+
+// DepthMask controls whether depth writes are enabled.
+func DepthMask(on bool) {
+	if on {
+		C.govr_depth_mask(1)
+	} else {
+		C.govr_depth_mask(0)
+	}
+}
+func Error() uint32 { return uint32(C.govr_get_error()) }
 
 type Program uint32
 

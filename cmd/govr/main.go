@@ -21,6 +21,7 @@ import (
 	"govr/internal/gfx"
 	"govr/internal/gl"
 	"govr/internal/model"
+	"govr/internal/scene"
 	"govr/internal/vr"
 )
 
@@ -34,6 +35,8 @@ type app struct {
 	lastX     float64
 	lastY     float64
 	hasCursor bool
+
+	hasScene bool
 
 	vrActive bool
 	loggedVR bool
@@ -49,11 +52,15 @@ type app struct {
 	lastTime  float64
 	spaceDown bool
 
-	// Model placement driven by the VR thumbsticks (desktop keeps defaults).
-	modelDist  float32
-	modelYaw   float32
-	modelScale float32
-	heightM    float32
+	// The model is fixed in the world; locomotion moves the player rig.
+	rigPos       mgl32.Vec3
+	rigYaw       float32
+	teleportHeld bool
+	markerPos    mgl32.Vec3
+	markerValid  bool
+	vrDebug      bool
+	lastDebug    float64
+	heightM      float32
 }
 
 func main() {
@@ -67,8 +74,11 @@ func main() {
 	eyeShot := flag.String("eye-shot", "", "write the first rendered eye textures to <prefix>-eye0.png/-eye1.png")
 	shotFrames := flag.Int("frames", 40, "frames to render before -screenshot")
 	heightM := flag.Float64("model-height", 1.75, "displayed model height in metres")
+	sceneName := flag.String("scene", "plaza", "backdrop scene: plaza or void")
 	playAnim := flag.Bool("anim", true, "play the model's animation clip")
 	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
+	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
+	vrDebug := flag.Bool("vr-debug", false, "log controller input and teleport aiming once per second")
 	flag.Parse()
 
 	// The binding ships GLFW 3.3 statically, which only knows the X11 backend.
@@ -107,21 +117,40 @@ func main() {
 	log.Printf("model %s: %d primitive(s), %d verts, %.2fm tall, texture=%v",
 		*modelPath, len(m.Primitives), verts, m.Height(), m.Texture != nil)
 
-	renderer, err := gfx.New(m, m.Texture)
+	var backdrop *scene.Scene
+	switch *sceneName {
+	case "plaza":
+		backdrop = scene.Plaza()
+	case "void", "":
+	default:
+		log.Fatalf("unknown -scene %q (want plaza or void)", *sceneName)
+	}
+	if backdrop != nil {
+		log.Printf("scene %q: %d parts", backdrop.Name, len(backdrop.Parts))
+		bg = [3]float32{backdrop.FogColor[0], backdrop.FogColor[1], backdrop.FogColor[2]}
+	}
+
+	renderer, err := gfx.New(m, m.Texture, backdrop)
 	if err != nil {
 		log.Fatalf("renderer: %v", err)
 	}
 
+	cam := gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0}
+	if backdrop != nil {
+		cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.05, -3.0}, Yaw: 0.20, Pitch: 0.14, Dist: 6.0}
+	}
+
 	a := &app{
-		win:        win,
-		renderer:   renderer,
-		model:      m,
-		cam:        gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0},
-		modelDist:  2.0,
-		modelScale: 1.0,
-		heightM:    float32(*heightM),
-		animSpeed:  float32(*animSpeed),
-		lastTime:   glfw.GetTime(),
+		win:       win,
+		renderer:  renderer,
+		model:     m,
+		cam:       cam,
+		hasScene:  backdrop != nil,
+		vrDebug:   *vrDebug,
+		rigPos:    mgl32.Vec3{0, 0, 0},
+		heightM:   float32(*heightM),
+		animSpeed: float32(*animSpeed),
+		lastTime:  glfw.GetTime(),
 	}
 
 	if *playAnim && len(m.Animations) > 0 {
@@ -143,6 +172,16 @@ func main() {
 			defer vr.Shutdown()
 			a.vrActive = true
 			ew, eh := vr.RenderTargetSize()
+			if *eyeScale > 0 && *eyeScale != 1 {
+				ew = int32(float32(ew) * float32(*eyeScale))
+				eh = int32(float32(eh) * float32(*eyeScale))
+				if ew < 64 {
+					ew = 64
+				}
+				if eh < 64 {
+					eh = 64
+				}
+			}
 			for eye := 0; eye < 2; eye++ {
 				rt, err := gl.NewRenderTarget(ew, eh)
 				if err != nil {
@@ -150,7 +189,7 @@ func main() {
 				}
 				a.eyes[eye] = rt
 			}
-			log.Printf("VR active: %dx%d per eye, tracking=standing", ew, eh)
+			log.Printf("VR active: %dx%d per eye (scale %.2f), tracking=standing", ew, eh, *eyeScale)
 		}
 	} else {
 		log.Printf("desktop preview requested")
@@ -264,7 +303,11 @@ func (a *app) handleInput() {
 		a.spaceDown = false
 	}
 	if a.win.GetKey(glfw.KeyR) == glfw.Press {
-		a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0}
+		if a.hasScene {
+			a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.05, -3.0}, Yaw: 0.20, Pitch: 0.14, Dist: 6.0}
+		} else {
+			a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0}
+		}
 	}
 
 	x, y := a.win.GetCursorPos()
@@ -294,38 +337,140 @@ func (a *app) handleInput() {
 	}
 
 	if a.scroll != 0 {
-		a.cam.Dist = clamp(a.cam.Dist*float32(math.Exp(-a.scroll*0.12)), 1.1, 9)
+		a.cam.Dist = clamp(a.cam.Dist*float32(math.Exp(-a.scroll*0.12)), 1.1, 16)
 		a.scroll = 0
 	}
 }
 
-// updateFromController lets the sticks move/scale the model in VR so it can be
-// inspected up close without walking into it.
+const (
+	walkSpeed = 2.2 // metres per second on the left stick
+	turnSpeed = 1.9 // radians per second on the right stick
+)
+
+// updateFromController drives the player rig: left stick walks, right stick
+// turns, right trigger teleports to the pointed floor position.
+func (a *app) debugControllers() {
+	if !a.vrDebug {
+		return
+	}
+	now := glfw.GetTime()
+	if now-a.lastDebug < 1 {
+		return
+	}
+	a.lastDebug = now
+	for _, hand := range []int{vr.LeftHand, vr.RightHand} {
+		dev, st, ok := vr.Controller(hand)
+		if !ok {
+			log.Printf("dbg hand=%d: no controller", hand)
+			continue
+		}
+		_, poseOK := vr.Pose(int(dev))
+		log.Printf("dbg hand=%d dev=%d pose=%v raw=0x%x axis=(%.2f,%.2f) trigAxis=%.2f trigger=%v grip=%v",
+			hand, dev, poseOK, st.Raw, st.AxisX, st.AxisY, st.TriggerAxis, st.Trigger, st.Grip)
+	}
+}
+
 func (a *app) updateFromController(dt float32) {
-	if _, st, ok := vr.Controller(vr.LeftHand); ok {
-		a.modelYaw += st.AxisX * dt * 2.0
-		a.modelDist = clamp(a.modelDist-st.AxisY*dt*1.6, 0.55, 5.0)
+	a.debugControllers()
+	if _, st, ok := vr.Controller(vr.LeftHand); ok && (st.AxisX != 0 || st.AxisY != 0) {
+		forward := mgl32.Vec3{-float32(math.Sin(float64(a.rigYaw))), 0, -float32(math.Cos(float64(a.rigYaw)))}
+		right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
+		move := forward.Mul(st.AxisY * dt * walkSpeed).Add(right.Mul(st.AxisX * dt * walkSpeed))
+		a.rigPos = clampToPlaza(a.rigPos.Add(move))
 	}
 	if _, st, ok := vr.Controller(vr.RightHand); ok {
-		if st.AxisY != 0 {
-			a.modelScale = clamp(a.modelScale*float32(math.Exp(float64(-st.AxisY*dt*0.9))), 0.4, 2.5)
+		if st.AxisX != 0 {
+			a.rigYaw -= st.AxisX * dt * turnSpeed
 		}
-		if st.Trigger {
-			a.modelDist, a.modelYaw, a.modelScale = 2.0, 0, 1.0
+		if st.TriggerAxis > 0.3 || st.Trigger {
+			// Aim while held, move on release.
+			if target, ok := a.aimFloor(); ok {
+				a.markerPos, a.markerValid = target, true
+				if a.vrDebug {
+					log.Printf("dbg aim hit=(%.2f %.2f) trigger=%.2f", target[0], target[2], st.TriggerAxis)
+				}
+			} else {
+				a.markerValid = false
+				if a.vrDebug {
+					log.Printf("dbg aim miss trigger=%.2f", st.TriggerAxis)
+				}
+			}
+			a.teleportHeld = true
+		} else {
+			if a.teleportHeld && a.markerValid {
+				a.rigPos = a.markerPos
+				log.Printf("teleport to (%.2f, %.2f)", a.rigPos[0], a.rigPos[2])
+			}
+			a.teleportHeld = false
+			a.markerValid = false
 		}
 	}
 }
 
+// aimFloor intersects the right controller's pointing ray with the floor.
+func (a *app) aimFloor() (mgl32.Vec3, bool) {
+	dev, _, ok := vr.Controller(vr.RightHand)
+	if !ok {
+		return mgl32.Vec3{}, false
+	}
+	pose, ok := vr.Pose(int(dev))
+	if !ok {
+		return mgl32.Vec3{}, false
+	}
+	world := a.player().Mul4(pose)
+	origin := world.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
+	dir := world.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3().Normalize()
+	if a.vrDebug {
+		log.Printf("dbg ray origin=(%.2f %.2f %.2f) dir=(%.2f %.2f %.2f)", origin[0], origin[1], origin[2], dir[0], dir[1], dir[2])
+	}
+	if dir[1] > -0.05 {
+		// Not pointing at the floor: still give feedback by projecting the
+		// controller's horizontal direction a few metres ahead.
+		horizontal := mgl32.Vec3{dir[0], 0, dir[2]}
+		if horizontal.Len() < 0.1 {
+			return mgl32.Vec3{}, false
+		}
+		horizontal = horizontal.Normalize()
+		return clampToPlaza(origin.Add(horizontal.Mul(5))), true
+	}
+	t := -origin[1] / dir[1]
+	if t <= 0 || t > 30 {
+		return mgl32.Vec3{}, false
+	}
+	hit := origin.Add(dir.Mul(t))
+	return clampToPlaza(mgl32.Vec3{hit[0], 0, hit[2]}), true
+}
+
+// modelPos is where the character stands in the plaza. It never moves.
+var modelPos = mgl32.Vec3{0, 0, -3.0}
+
 func (a *app) placement() mgl32.Mat4 {
-	scale := a.heightM / a.model.Height() * a.modelScale
+	scale := a.heightM / a.model.Height()
 	orient := mgl32.Ident4()
 	if a.model.ZUp {
 		orient = mgl32.HomogRotate3DX(float32(-math.Pi / 2))
 	}
-	return mgl32.Translate3D(0, 0, -a.modelDist).
-		Mul4(mgl32.HomogRotate3DY(a.modelYaw)).
+	return mgl32.Translate3D(modelPos[0], modelPos[1], modelPos[2]).
 		Mul4(orient).
 		Mul4(mgl32.Scale3D(scale, scale, scale))
+}
+
+// player is the rig transform applied to the tracked head pose.
+func (a *app) player() mgl32.Mat4 {
+	return mgl32.Translate3D(a.rigPos[0], 0, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
+}
+
+// plazaCentre and plazaRadius keep the player inside the walls.
+var plazaCentre = mgl32.Vec3{0, 0, -8}
+
+const plazaRadius = 12.0
+
+func clampToPlaza(p mgl32.Vec3) mgl32.Vec3 {
+	d := mgl32.Vec3{p[0] - plazaCentre[0], 0, p[2] - plazaCentre[2]}
+	if l := d.Len(); l > plazaRadius {
+		d = d.Mul(plazaRadius / l)
+	}
+	return mgl32.Vec3{plazaCentre[0] + d[0], 0, plazaCentre[2] + d[2]}
 }
 
 var bg = [3]float32{0.035, 0.042, 0.058}
@@ -333,13 +478,16 @@ var bg = [3]float32{0.035, 0.042, 0.058}
 func (a *app) renderEyes() {
 	head, ok := vr.Pose(0)
 	if !ok {
-		head = mgl32.Ident4()
+		// Before the first valid pose the runtime hands out nothing useful;
+		// stand the virtual camera at eye height instead of at the floor.
+		head = mgl32.Translate3D(0, 1.6, 0)
 	}
 	plc := a.placement()
 
+	player := a.player()
 	for eye := 0; eye < 2; eye++ {
-		proj := vr.Projection(eye, 0.05, 60)
-		headToEye := head.Mul4(vr.EyeToHead(eye))
+		proj := vr.Projection(eye, 0.05, 400)
+		headToEye := player.Mul4(head).Mul4(vr.EyeToHead(eye))
 		view := headToEye.Inv()
 		camPos := headToEye.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
 
@@ -349,6 +497,7 @@ func (a *app) renderEyes() {
 		a.renderer.Draw(view, proj, plc, a.palette, camPos, bg)
 		a.captureEye(eye, rt)
 		gl.Flush()
+		a.renderer.DrawMarker(view, proj, a.markerPos, a.markerValid)
 		rt.Unbind()
 
 		if err := vr.Submit(eye, rt.Tex); err != nil {
@@ -365,7 +514,7 @@ func (a *app) renderWindow() {
 	gl.BindFramebuffer(0)
 	gl.Viewport(0, 0, int32(w), int32(h))
 	aspect := float32(w) / float32(h)
-	proj := mgl32.Perspective(float32(55*math.Pi/180), aspect, 0.05, 100)
+	proj := mgl32.Perspective(float32(55*math.Pi/180), aspect, 0.05, 400)
 	a.renderer.Draw(a.cam.View(), proj, a.placement(), a.palette, a.cam.Eye(), bg)
 }
 

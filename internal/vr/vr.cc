@@ -194,7 +194,8 @@ int govr_vr_controller(int hand, unsigned int *device) {
     return 0;
 }
 
-int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, unsigned int *buttons) {
+int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, float *trigger_axis,
+                             unsigned long long *raw_buttons, unsigned int *buttons) {
     if (g_sys == nullptr || device >= vr::k_unMaxTrackedDeviceCount) {
         return 0;
     }
@@ -224,6 +225,9 @@ int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, 
 
     *axis_x = state.rAxis[0].x;
     *axis_y = state.rAxis[0].y;
+    // Legacy axes: index 1 is the trigger on wand-style controllers.
+    *trigger_axis = state.rAxis[1].x;
+    *raw_buttons = state.ulButtonPressed;
     *buttons = bits;
     return 1;
 }

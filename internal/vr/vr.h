@@ -36,7 +36,8 @@ int govr_vr_is_quit_event(int event_type);
 /* hand: 0 = left, 1 = right. Returns 0 and fills device when present. */
 int govr_vr_controller(int hand, unsigned int *device);
 /* Semantic button bits: 1 trigger, 2 grip, 4 A, 8 menu, 16 stick click. */
-int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, unsigned int *buttons);
+int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, float *trigger_axis,
+                             unsigned long long *raw_buttons, unsigned int *buttons);
 
 #ifdef __cplusplus
 }

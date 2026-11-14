@@ -59,6 +59,7 @@ void govr_fbo_rbo(unsigned int target, unsigned int attachment, unsigned int rbt
 int govr_check_fbo(unsigned int target);
 
 void govr_read_pixels(int x, int y, int w, int h, unsigned int format, unsigned int type, void *out);
+void govr_depth_mask(unsigned char on);
 void govr_flush(void);
 unsigned int govr_get_error(void);
 
