@@ -29,6 +29,7 @@ void govr_uniform_1f(int loc, float v);
 void govr_uniform_3f(int loc, float x, float y, float z);
 void govr_uniform_4f(int loc, float x, float y, float z, float w);
 void govr_uniform_mat4(int loc, const float *m);
+void govr_uniform_mat4_array(int loc, int count, const float *m);
 
 void govr_gen_vao(unsigned int *out);
 void govr_bind_vao(unsigned int vao);
@@ -37,6 +38,7 @@ void govr_bind_buffer(unsigned int target, unsigned int buf);
 void govr_buffer_data(unsigned int target, const void *data, long size, unsigned int usage);
 void govr_enable_attrib(unsigned int loc);
 void govr_attrib_ptr(unsigned int loc, int size, unsigned int type, unsigned char normalized, int stride, long offset);
+void govr_attrib_int_ptr(unsigned int loc, int size, unsigned int type, int stride, long offset);
 void govr_draw_elements(unsigned int mode, int count, unsigned int type);
 void govr_draw_arrays(unsigned int mode, int first, int count);
 

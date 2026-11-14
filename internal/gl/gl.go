@@ -22,10 +22,11 @@ const (
 	ColorBufferBit = uint32(C.GL_COLOR_BUFFER_BIT)
 	DepthBufferBit = uint32(C.GL_DEPTH_BUFFER_BIT)
 
-	Triangles    = uint32(C.GL_TRIANGLES)
-	UnsignedInt  = uint32(C.GL_UNSIGNED_INT)
-	Float        = uint32(C.GL_FLOAT)
-	UnsignedByte = uint32(C.GL_UNSIGNED_BYTE)
+	Triangles     = uint32(C.GL_TRIANGLES)
+	UnsignedInt   = uint32(C.GL_UNSIGNED_INT)
+	Float         = uint32(C.GL_FLOAT)
+	UnsignedByte  = uint32(C.GL_UNSIGNED_BYTE)
+	UnsignedShort = uint32(C.GL_UNSIGNED_SHORT)
 
 	ArrayBuffer        = uint32(C.GL_ARRAY_BUFFER)
 	ElementArrayBuffer = uint32(C.GL_ELEMENT_ARRAY_BUFFER)
@@ -130,6 +131,14 @@ func (p Program) Vec4(loc int32, x, y, z, w float32) {
 func (p Program) Mat4(loc int32, m [16]float32) {
 	C.govr_uniform_mat4(C.int(loc), (*C.float)(unsafe.Pointer(&m[0])))
 }
+
+// Mat4Array uploads a matrix array, e.g. a joint palette.
+func (p Program) Mat4Array(loc int32, mats []float32) {
+	if len(mats) == 0 {
+		return
+	}
+	C.govr_uniform_mat4_array(C.int(loc), C.int(len(mats)/16), (*C.float)(unsafe.Pointer(&mats[0])))
+}
 func GenVAO() uint32 {
 	var v C.uint
 	C.govr_gen_vao(&v)
@@ -151,6 +160,10 @@ func BufferData(target uint32, data []byte, usage uint32) {
 	C.govr_buffer_data(C.uint(target), ptr, C.long(len(data)), C.uint(usage))
 }
 func EnableAttrib(loc uint32) { C.govr_enable_attrib(C.uint(loc)) }
+func AttribIntPtr(loc uint32, size int32, typ uint32, stride int32, offset int) {
+	C.govr_attrib_int_ptr(C.uint(loc), C.int(size), C.uint(typ), C.int(stride), C.long(offset))
+}
+
 func AttribPtr(loc uint32, size int32, typ uint32, normalized bool, stride int32, offset int) {
 	norm := C.uchar(0)
 	if normalized {

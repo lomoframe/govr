@@ -80,6 +80,9 @@ void govr_uniform_1f(int loc, float v) { glUniform1f(loc, v); }
 void govr_uniform_3f(int loc, float x, float y, float z) { glUniform3f(loc, x, y, z); }
 void govr_uniform_4f(int loc, float x, float y, float z, float w) { glUniform4f(loc, x, y, z, w); }
 void govr_uniform_mat4(int loc, const float *m) { glUniformMatrix4fv(loc, 1, GL_FALSE, m); }
+void govr_uniform_mat4_array(int loc, int count, const float *m) {
+    glUniformMatrix4fv(loc, count, GL_FALSE, m);
+}
 
 void govr_gen_vao(unsigned int *out) { glGenVertexArrays(1, out); }
 void govr_bind_vao(unsigned int vao) { glBindVertexArray(vao); }
@@ -92,6 +95,9 @@ void govr_enable_attrib(unsigned int loc) { glEnableVertexAttribArray(loc); }
 void govr_attrib_ptr(unsigned int loc, int size, unsigned int type, unsigned char normalized,
                      int stride, long offset) {
     glVertexAttribPointer(loc, size, type, normalized, stride, (const void *)offset);
+}
+void govr_attrib_int_ptr(unsigned int loc, int size, unsigned int type, int stride, long offset) {
+    glVertexAttribIPointer(loc, size, type, stride, (const void *)offset);
 }
 void govr_draw_elements(unsigned int mode, int count, unsigned int type) {
     glDrawElements(mode, count, type, NULL);

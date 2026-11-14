@@ -8,6 +8,7 @@ Go 写的 SteamVR demo：把 glTF 人体模型渲染进 VR，可走近观察；�
 
 - **真 VR 渲染**：通过 OpenVR（`libopenvr_api.so`）每眼渲染到独立 OpenGL 纹理，`WaitGetPoses` 取位姿后用 `IVRCompositor::Submit` 提交，追踪空间为 `Standing`。
 - **桌面镜像 / 回退**：同一套渲染代码输出到窗口；`-desktop` 强制桌面模式，头显未连接时也会自动回退，方便开发与截图。
+- **骨骼与动画**：读取 glTF 的 skin（关节 + 逆绑定矩阵）与 animation（平移/旋转/缩放通道），每帧采样并上传关节调色板，着色器里做线性混合蒙皮；动画自动循环。
 - **glTF/GLB 加载**：解析场景图、烘焙节点变换、读取 baseColor 贴图（`qmuntal/gltf`）。
 - **近距离观察**：鼠标左键环绕、滚轮缩放、右键平移；VR 内摇杆旋转/推远/缩放模型，可直接走位贴近。
 - **无外部图形框架**：GLFW 建窗口取输入，OpenGL 调用由 `internal/gl` 薄 cgo 封装（GLEW），着色器内联在源码里。
@@ -47,6 +48,8 @@ make shot               # 渲染 40 帧并写出 docs/overview.png
 | `-eye-shot` | 空 | 把首帧的左右眼纹理写成 `<prefix>-eye0.png` / `-eye1.png`，用于无头盔时检查 VR 画面 |
 | `-frames` | `40` | 截图前渲染的帧数 |
 | `-model-height` | `1.75` | 模型在场景中的身高（米） |
+| `-anim` | `true` | 是否播放模型自带的动画 |
+| `-speed` | `1.0` | 动画播放倍速（`0` 可定格首帧） |
 
 ## 交互
 
@@ -56,6 +59,7 @@ make shot               # 渲染 40 帧并写出 docs/overview.png
 | | 滚轮 | 拉近/拉远 |
 | | 右键拖动 | 平移观察点 |
 | | `R` | 重置视角 |
+| | `Space` | 暂停/继续动画 |
 | | `Esc` | 退出 |
 | VR | 左摇杆 X / Y | 旋转模型 / 推近拉远 |
 | | 右摇杆 Y | 缩放模型 |
@@ -68,7 +72,7 @@ cmd/govr/          程序入口：窗口、主循环、VR/桌面两条渲染路�
 internal/vr/       OpenVR C++ shim + Go 包装（初始化、位姿、投影、提交、手柄）
 internal/gfx/      渲染器：模型着色器、地面网格、轨道相机
 internal/gl/       OpenGL 4.1 core 的薄 cgo 封装（GLEW）
-internal/model/    glTF 加载：场景图、顶点/索引、材质贴图、包围盒
+internal/model/    glTF 加载：场景图、蒙皮网格、骨骼、动画轨道、材质贴图
 assets/            示例模型与许可说明
 tools/glbinfo/     模型结构检查工具：go run ./tools/glbinfo <model.glb>
 ```
@@ -82,7 +86,7 @@ tools/glbinfo/     模型结构检查工具：go run ./tools/glbinfo <model.glb>
 
 ## 已知限制
 
-- 只渲染模型的**绑定姿势**：不播放 glTF 里的动画，也没有骨骼动画系统。要做走路动画，需要额外采样关节动画并实现蒙皮着色器。
+- 动画支持 `LINEAR` 与 `STEP` 插值；`CUBICSPLINE` 通道会被跳过（该节点保持默认姿势）。只播放动画列表里的第一段，没有状态机/混合。
 - 没有手柄/手部模型，控制器只用于移动和缩放模型。
 - 单眼睛纹理尺寸取 SteamVR 推荐值，运行期不跟随分辨率变化重建。
 

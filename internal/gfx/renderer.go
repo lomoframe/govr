@@ -15,18 +15,21 @@ import (
 )
 
 // Renderer owns the GPU resources for one model plus the ground plane.
+const maxJoints = 64
+
 type Renderer struct {
 	modelProg gl.Program
 	floorProg gl.Program
 
 	modelLoc struct {
-		model, viewProj, camPos, texture, baseColor, hasTexture int32
+		model, viewProj, joints, camPos, texture, baseColor, hasTexture int32
 	}
 	floorLoc struct {
 		viewProj, camPos, bg int32
 	}
 
 	prims      []primGPU
+	paletteBuf []float32
 	floorVAO   uint32
 	floorVBO   uint32
 	texture    uint32
@@ -56,6 +59,7 @@ func New(m *model.Model, tex image.Image) (*Renderer, error) {
 
 	r.modelLoc.model = r.modelProg.Loc("uModel")
 	r.modelLoc.viewProj = r.modelProg.Loc("uViewProj")
+	r.modelLoc.joints = r.modelProg.Loc("uJoints")
 	r.modelLoc.camPos = r.modelProg.Loc("uCamPos")
 	r.modelLoc.texture = r.modelProg.Loc("uTexture")
 	r.modelLoc.baseColor = r.modelProg.Loc("uBaseColor")
@@ -64,6 +68,11 @@ func New(m *model.Model, tex image.Image) (*Renderer, error) {
 	r.floorLoc.viewProj = r.floorProg.Loc("uViewProj")
 	r.floorLoc.camPos = r.floorProg.Loc("uCamPos")
 	r.floorLoc.bg = r.floorProg.Loc("uBg")
+
+	if len(m.Skin.Joints) > maxJoints {
+		return nil, fmt.Errorf("skeleton has %d joints, shader supports %d", len(m.Skin.Joints), maxJoints)
+	}
+	r.paletteBuf = make([]float32, 16*maxJoints)
 
 	for _, p := range m.Primitives {
 		gpu, err := uploadPrimitive(p)
@@ -116,6 +125,10 @@ func uploadPrimitive(p model.Primitive) (primGPU, error) {
 	gl.AttribPtr(1, 3, gl.Float, false, stride, 12)
 	gl.EnableAttrib(2)
 	gl.AttribPtr(2, 2, gl.Float, false, stride, 24)
+	gl.EnableAttrib(3)
+	gl.AttribIntPtr(3, 4, gl.UnsignedShort, stride, 32)
+	gl.EnableAttrib(4)
+	gl.AttribPtr(4, 4, gl.Float, false, stride, 40)
 	gl.BindVAO(0)
 
 	return gpu, nil
@@ -172,8 +185,9 @@ func uint32Bytes(u []uint32) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(&u[0])), 4*len(u))
 }
 
-// Draw renders the ground and the model for one eye.
-func (r *Renderer) Draw(view, proj, placement mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32) {
+// Draw renders the ground and the model for one eye. palette holds one matrix
+// per joint; an empty palette disables skinning.
+func (r *Renderer) Draw(view, proj, placement mgl32.Mat4, palette []mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32) {
 	viewProj := proj.Mul4(view)
 
 	gl.ClearColor(bg[0], bg[1], bg[2], 1)
@@ -194,6 +208,7 @@ func (r *Renderer) Draw(view, proj, placement mgl32.Mat4, camPos mgl32.Vec3, bg 
 	gl.UseProgram(uint32(r.modelProg))
 	r.modelProg.Mat4(r.modelLoc.model, placement)
 	r.modelProg.Mat4(r.modelLoc.viewProj, viewProj)
+	r.modelProg.Mat4Array(r.modelLoc.joints, r.jointBuffer(palette))
 	r.modelProg.Vec3(r.modelLoc.camPos, camPos[0], camPos[1], camPos[2])
 	r.modelProg.Vec4(r.modelLoc.baseColor, r.baseColor[0], r.baseColor[1], r.baseColor[2], r.baseColor[3])
 	if r.textured {
@@ -212,22 +227,49 @@ func (r *Renderer) Draw(view, proj, placement mgl32.Mat4, camPos mgl32.Vec3, bg 
 	gl.BindVAO(0)
 }
 
+// jointBuffer flattens the palette into a reusable float buffer.
+func (r *Renderer) jointBuffer(palette []mgl32.Mat4) []float32 {
+	if len(palette) == 0 {
+		ident := mgl32.Ident4()
+		return ident[:]
+	}
+	n := len(palette) * 16
+	if n > len(r.paletteBuf) {
+		n = len(r.paletteBuf)
+	}
+	flatten := r.paletteBuf[:n]
+	for i, m := range palette {
+		if i*16+16 > n {
+			break
+		}
+		copy(flatten[i*16:], m[:])
+	}
+	return flatten
+}
+
 const modelVertexShader = `#version 410 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
+layout(location = 3) in uvec4 aJoints;
+layout(location = 4) in vec4 aWeights;
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
+uniform mat4 uJoints[64];
 
 out vec3 vNormal;
 out vec3 vWorld;
 out vec2 vUV;
 
 void main() {
-    vec4 world = uModel * vec4(aPos, 1.0);
+    mat4 skin = aWeights.x * uJoints[aJoints.x]
+              + aWeights.y * uJoints[aJoints.y]
+              + aWeights.z * uJoints[aJoints.z]
+              + aWeights.w * uJoints[aJoints.w];
+    vec4 world = uModel * skin * vec4(aPos, 1.0);
     vWorld = world.xyz;
-    vNormal = mat3(uModel) * aNormal;
+    vNormal = mat3(uModel) * mat3(skin) * aNormal;
     vUV = aUV;
     gl_Position = uViewProj * world;
 }

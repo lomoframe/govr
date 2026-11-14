@@ -41,6 +41,14 @@ type app struct {
 	eyeDone  bool
 	eyes     [2]*gl.RenderTarget
 
+	anim      *model.Animation
+	animTime  float32
+	animSpeed float32
+	paused    bool
+	palette   []mgl32.Mat4
+	lastTime  float64
+	spaceDown bool
+
 	// Model placement driven by the VR thumbsticks (desktop keeps defaults).
 	modelDist  float32
 	modelYaw   float32
@@ -59,6 +67,8 @@ func main() {
 	eyeShot := flag.String("eye-shot", "", "write the first rendered eye textures to <prefix>-eye0.png/-eye1.png")
 	shotFrames := flag.Int("frames", 40, "frames to render before -screenshot")
 	heightM := flag.Float64("model-height", 1.75, "displayed model height in metres")
+	playAnim := flag.Bool("anim", true, "play the model's animation clip")
+	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	flag.Parse()
 
 	// The binding ships GLFW 3.3 statically, which only knows the X11 backend.
@@ -110,6 +120,14 @@ func main() {
 		modelDist:  2.0,
 		modelScale: 1.0,
 		heightM:    float32(*heightM),
+		animSpeed:  float32(*animSpeed),
+		lastTime:   glfw.GetTime(),
+	}
+
+	if *playAnim && len(m.Animations) > 0 {
+		a.anim = &m.Animations[0]
+		log.Printf("animation %q: %.2fs, %d nodes animated, speed x%.2f",
+			a.anim.Name, a.anim.Duration, len(a.anim.Tracks), *animSpeed)
 	}
 
 	win.SetScrollCallback(func(_ *glfw.Window, _ float64, yoff float64) {
@@ -155,6 +173,7 @@ func main() {
 	for !win.ShouldClose() {
 		glfw.PollEvents()
 		a.handleInput()
+		a.advanceAnimation()
 
 		if a.vrActive {
 			if vr.QuitRequested() {
@@ -208,9 +227,41 @@ func (a *app) logVRTracking() {
 	log.Printf("controllers: left=%v(%d) right=%v(%d)", lok, ldev, rok, rdev)
 }
 
+// advanceAnimation integrates the clip clock and rebuilds the joint palette.
+func (a *app) advanceAnimation() {
+	now := glfw.GetTime()
+	dt := float32(now - a.lastTime)
+	a.lastTime = now
+	if dt < 0 {
+		dt = 0
+	}
+	if dt > 0.1 {
+		dt = 0.1 // avoid a huge jump after a stall
+	}
+
+	if a.anim != nil && !a.paused {
+		a.animTime += dt * a.animSpeed
+		if d := a.anim.Duration; d > 0 {
+			for a.animTime >= d {
+				a.animTime -= d
+			}
+		}
+	}
+	a.palette = a.model.Palette(a.anim, a.animTime)
+}
+
 func (a *app) handleInput() {
 	if a.win.GetKey(glfw.KeyEscape) == glfw.Press {
 		a.win.SetShouldClose(true)
+	}
+	if a.win.GetKey(glfw.KeySpace) == glfw.Press {
+		if !a.spaceDown {
+			a.spaceDown = true
+			a.paused = !a.paused
+			log.Printf("animation paused=%v (t=%.2fs)", a.paused, a.animTime)
+		}
+	} else {
+		a.spaceDown = false
 	}
 	if a.win.GetKey(glfw.KeyR) == glfw.Press {
 		a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0}
@@ -295,7 +346,7 @@ func (a *app) renderEyes() {
 		rt := a.eyes[eye]
 		rt.Bind()
 		gl.Viewport(0, 0, rt.W, rt.H)
-		a.renderer.Draw(view, proj, plc, camPos, bg)
+		a.renderer.Draw(view, proj, plc, a.palette, camPos, bg)
 		a.captureEye(eye, rt)
 		gl.Flush()
 		rt.Unbind()
@@ -315,7 +366,7 @@ func (a *app) renderWindow() {
 	gl.Viewport(0, 0, int32(w), int32(h))
 	aspect := float32(w) / float32(h)
 	proj := mgl32.Perspective(float32(55*math.Pi/180), aspect, 0.05, 100)
-	a.renderer.Draw(a.cam.View(), proj, a.placement(), a.cam.Eye(), bg)
+	a.renderer.Draw(a.cam.View(), proj, a.placement(), a.palette, a.cam.Eye(), bg)
 }
 
 // captureEye dumps an eye texture once so the VR content can be inspected
