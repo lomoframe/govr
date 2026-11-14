@@ -1,0 +1,125 @@
+// Package vr wraps the SteamVR/OpenVR runtime through a small C++ shim.
+package vr
+
+/*
+#cgo CXXFLAGS: -I/usr/include/openvr
+#cgo LDFLAGS: -lopenvr_api -lstdc++
+#include <stdlib.h>
+#include "vr.h"
+*/
+import "C"
+
+import (
+	"fmt"
+	"unsafe"
+
+	"github.com/go-gl/mathgl/mgl32"
+)
+
+const (
+	LeftHand  = 0
+	RightHand = 1
+)
+
+// Present reports whether SteamVR sees a headset at all.
+func Present() bool { return C.govr_vr_present() == 1 }
+
+// Init brings up SteamVR in scene mode.
+func Init() error {
+	buf := C.malloc(512)
+	defer C.free(buf)
+	if code := C.govr_vr_init((*C.char)(buf), 512); code != 0 {
+		return fmt.Errorf("%s", C.GoString((*C.char)(buf)))
+	}
+	return nil
+}
+
+func Shutdown() { C.govr_vr_shutdown() }
+
+// RenderTargetSize returns SteamVR's recommended per-eye texture size.
+func RenderTargetSize() (int32, int32) {
+	var w, h C.int
+	C.govr_vr_render_size(&w, &h)
+	return int32(w), int32(h)
+}
+
+// Projection returns the eye projection matrix (OpenGL convention).
+func Projection(eye int, near, far float32) mgl32.Mat4 {
+	var m [16]float32
+	C.govr_vr_projection(C.int(eye), C.float(near), C.float(far), (*C.float)(unsafe.Pointer(&m[0])))
+	return mgl32.Mat4(m)
+}
+
+// EyeToHead is the fixed offset of the eye from the headset origin.
+func EyeToHead(eye int) mgl32.Mat4 {
+	var m [16]float32
+	C.govr_vr_eye_to_head(C.int(eye), (*C.float)(unsafe.Pointer(&m[0])))
+	return mgl32.Mat4(m)
+}
+
+// WaitPoses blocks until the compositor has poses for this frame.
+func WaitPoses() error {
+	if code := C.govr_vr_wait_poses(); code != 0 {
+		return fmt.Errorf("WaitGetPoses failed (code %d)", int(code))
+	}
+	return nil
+}
+
+// Pose returns the device-to-standing matrix for a tracked device.
+func Pose(device int) (mgl32.Mat4, bool) {
+	var m [16]float32
+	if C.govr_vr_pose(C.int(device), (*C.float)(unsafe.Pointer(&m[0]))) != 1 {
+		return mgl32.Ident4(), false
+	}
+	return mgl32.Mat4(m), true
+}
+
+// Submit hands an eye texture to the compositor.
+func Submit(eye int, texture uint32) error {
+	if code := C.govr_vr_submit(C.int(eye), C.uint(texture)); code != 0 {
+		return fmt.Errorf("Submit failed (code %d)", int(code))
+	}
+	return nil
+}
+
+// QuitRequested drains runtime events and reports whether SteamVR asked us to exit.
+func QuitRequested() bool {
+	for {
+		var t C.int
+		if C.govr_vr_poll_event(&t) == 0 {
+			return false
+		}
+		if C.govr_vr_is_quit_event(t) == 1 {
+			return true
+		}
+	}
+}
+
+// ControllerState is the subset of controller input govr uses.
+type ControllerState struct {
+	AxisX, AxisY     float32
+	Trigger, Grip, A bool
+	Menu, Stick      bool
+}
+
+// Controller resolves a hand role to a device and reads its current state.
+func Controller(hand int) (uint32, ControllerState, bool) {
+	var dev C.uint
+	if C.govr_vr_controller(C.int(hand), &dev) != 0 {
+		return 0, ControllerState{}, false
+	}
+	var ax, ay C.float
+	var bits C.uint
+	if C.govr_vr_controller_state(dev, &ax, &ay, &bits) == 0 {
+		return 0, ControllerState{}, false
+	}
+	return uint32(dev), ControllerState{
+		AxisX:   float32(ax),
+		AxisY:   float32(ay),
+		Trigger: bits&1 != 0,
+		Grip:    bits&2 != 0,
+		A:       bits&4 != 0,
+		Menu:    bits&8 != 0,
+		Stick:   bits&16 != 0,
+	}, true
+}

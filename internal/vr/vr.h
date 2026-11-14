@@ -1,0 +1,45 @@
+#ifndef GOVR_VR_H
+#define GOVR_VR_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Returns 1 when a headset is known to SteamVR. */
+int govr_vr_present(void);
+
+/* Initialises OpenVR in scene mode. Returns 0 on success, keeps a human
+ * readable reason in err otherwise. */
+int govr_vr_init(char *err, int errlen);
+void govr_vr_shutdown(void);
+
+void govr_vr_render_size(int *w, int *h);
+
+/* Column-major 4x4 matrices, directly usable by OpenGL. */
+void govr_vr_projection(int eye, float near_z, float far_z, float *out16);
+void govr_vr_eye_to_head(int eye, float *out16);
+
+/* Blocks until the compositor has new poses for this frame. */
+int govr_vr_wait_poses(void);
+
+/* Fills out16 with the device-to-standing matrix. Returns 0 when the pose is
+ * not valid this frame. */
+int govr_vr_pose(int device, float *out16);
+
+int govr_vr_submit(int eye, unsigned int texture);
+
+/* Returns 1 and fills event_type when an event was pending. */
+int govr_vr_poll_event(int *event_type);
+/* Returns 1 when the event type means "application should exit". */
+int govr_vr_is_quit_event(int event_type);
+
+/* hand: 0 = left, 1 = right. Returns 0 and fills device when present. */
+int govr_vr_controller(int hand, unsigned int *device);
+/* Semantic button bits: 1 trigger, 2 grip, 4 A, 8 menu, 16 stick click. */
+int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, unsigned int *buttons);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

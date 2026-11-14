@@ -1,0 +1,244 @@
+// Package gl is a thin cgo wrapper around the handful of OpenGL 4.1 core
+// entry points govr needs. It exists because no GL binding module was
+// fetchable in this environment; keeping the surface small keeps cgo cost
+// negligible (well under a hundred calls per frame).
+package gl
+
+/*
+#cgo LDFLAGS: -lGLEW -lGL
+#include <stdlib.h>
+#include "glshim.h"
+*/
+import "C"
+
+import (
+	"fmt"
+	"unsafe"
+)
+
+const (
+	DepthTest      = uint32(C.GL_DEPTH_TEST)
+	CullFace       = uint32(C.GL_CULL_FACE)
+	ColorBufferBit = uint32(C.GL_COLOR_BUFFER_BIT)
+	DepthBufferBit = uint32(C.GL_DEPTH_BUFFER_BIT)
+
+	Triangles    = uint32(C.GL_TRIANGLES)
+	UnsignedInt  = uint32(C.GL_UNSIGNED_INT)
+	Float        = uint32(C.GL_FLOAT)
+	UnsignedByte = uint32(C.GL_UNSIGNED_BYTE)
+
+	ArrayBuffer        = uint32(C.GL_ARRAY_BUFFER)
+	ElementArrayBuffer = uint32(C.GL_ELEMENT_ARRAY_BUFFER)
+	StaticDraw         = uint32(C.GL_STATIC_DRAW)
+
+	Texture2D        = uint32(C.GL_TEXTURE_2D)
+	RGBA             = uint32(C.GL_RGBA)
+	RGBA8            = uint32(C.GL_RGBA8)
+	Linear           = uint32(C.GL_LINEAR)
+	ClampToEdge      = uint32(C.GL_CLAMP_TO_EDGE)
+	Repeat           = uint32(C.GL_REPEAT)
+	Texture0         = uint32(C.GL_TEXTURE0)
+	TextureMinFilter = uint32(C.GL_TEXTURE_MIN_FILTER)
+	TextureMagFilter = uint32(C.GL_TEXTURE_MAG_FILTER)
+	TextureWrapS     = uint32(C.GL_TEXTURE_WRAP_S)
+	TextureWrapT     = uint32(C.GL_TEXTURE_WRAP_T)
+
+	Framebuffer      = uint32(C.GL_FRAMEBUFFER)
+	Renderbuffer     = uint32(C.GL_RENDERBUFFER)
+	ColorAttachment0 = uint32(C.GL_COLOR_ATTACHMENT0)
+	DepthAttachment  = uint32(C.GL_DEPTH_ATTACHMENT)
+	DepthComponent24 = uint32(C.GL_DEPTH_COMPONENT24)
+	FramebufferOK    = uint32(C.GL_FRAMEBUFFER_COMPLETE)
+	Lequal           = uint32(C.GL_LEQUAL)
+	Less             = uint32(C.GL_LESS)
+	Back             = uint32(C.GL_BACK)
+	CCW              = uint32(C.GL_CCW)
+	UnpackAlignment  = uint32(C.GL_UNPACK_ALIGNMENT)
+	PackAlignment    = uint32(C.GL_PACK_ALIGNMENT)
+)
+
+// Init loads the GL function table. The calling goroutine must have a current
+// GL context.
+func Init() error {
+	if code := C.govr_glew_init(); code != 0 {
+		return fmt.Errorf("glewInit failed (code %d)", int(code))
+	}
+	return nil
+}
+
+func Viewport(x, y, w, h int32) { C.govr_viewport(C.int(x), C.int(y), C.int(w), C.int(h)) }
+
+// Version reports the driver's GL_VERSION string.
+func Version() string { return C.GoString(C.govr_gl_version()) }
+func ClearColor(r, g, b, a float32) {
+	C.govr_clear_color(C.float(r), C.float(g), C.float(b), C.float(a))
+}
+func Clear(mask uint32)                { C.govr_clear(C.uint(mask)) }
+func Enable(cap uint32)                { C.govr_enable(C.uint(cap)) }
+func Disable(cap uint32)               { C.govr_disable(C.uint(cap)) }
+func DepthFunc(f uint32)               { C.govr_depth_func(C.uint(f)) }
+func CullFaceMode(m uint32)            { C.govr_cull_face(C.uint(m)) }
+func FrontFace(m uint32)               { C.govr_front_face(C.uint(m)) }
+func BlendFunc(src, dst uint32)        { C.govr_blend_func(C.uint(src), C.uint(dst)) }
+func PixelStore(pname uint32, v int32) { C.govr_pixel_store_i(C.uint(pname), C.int(v)) }
+func UseProgram(p uint32)              { C.govr_use_program(C.uint(p)) }
+func Flush()                           { C.govr_flush() }
+func Error() uint32                    { return uint32(C.govr_get_error()) }
+
+type Program uint32
+
+// NewProgram compiles and links a vertex/fragment shader pair.
+func NewProgram(vertexSrc, fragmentSrc string) (Program, error) {
+	cvs := C.CString(vertexSrc)
+	cfs := C.CString(fragmentSrc)
+	defer C.free(unsafe.Pointer(cvs))
+	defer C.free(unsafe.Pointer(cfs))
+
+	buf := make([]byte, 4096)
+	id := C.govr_create_program(cvs, cfs, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
+	if id == 0 {
+		return 0, fmt.Errorf("shader build failed: %s", cString(buf))
+	}
+	return Program(id), nil
+}
+
+func cString(buf []byte) string {
+	for i, b := range buf {
+		if b == 0 {
+			return string(buf[:i])
+		}
+	}
+	return string(buf)
+}
+
+func (p Program) Bind() { UseProgram(uint32(p)) }
+
+func (p Program) Loc(name string) int32 {
+	cn := C.CString(name)
+	defer C.free(unsafe.Pointer(cn))
+	return int32(C.govr_uniform_loc(C.uint(p), cn))
+}
+
+func (p Program) Int(loc int32, v int32)     { C.govr_uniform_1i(C.int(loc), C.int(v)) }
+func (p Program) Float(loc int32, v float32) { C.govr_uniform_1f(C.int(loc), C.float(v)) }
+func (p Program) Vec3(loc int32, x, y, z float32) {
+	C.govr_uniform_3f(C.int(loc), C.float(x), C.float(y), C.float(z))
+}
+func (p Program) Vec4(loc int32, x, y, z, w float32) {
+	C.govr_uniform_4f(C.int(loc), C.float(x), C.float(y), C.float(z), C.float(w))
+}
+func (p Program) Mat4(loc int32, m [16]float32) {
+	C.govr_uniform_mat4(C.int(loc), (*C.float)(unsafe.Pointer(&m[0])))
+}
+func GenVAO() uint32 {
+	var v C.uint
+	C.govr_gen_vao(&v)
+	return uint32(v)
+}
+func BindVAO(v uint32) { C.govr_bind_vao(C.uint(v)) }
+
+func GenBuffer() uint32 {
+	var b C.uint
+	C.govr_gen_buffer(&b)
+	return uint32(b)
+}
+func BindBuffer(target, buf uint32) { C.govr_bind_buffer(C.uint(target), C.uint(buf)) }
+func BufferData(target uint32, data []byte, usage uint32) {
+	var ptr unsafe.Pointer
+	if len(data) > 0 {
+		ptr = unsafe.Pointer(&data[0])
+	}
+	C.govr_buffer_data(C.uint(target), ptr, C.long(len(data)), C.uint(usage))
+}
+func EnableAttrib(loc uint32) { C.govr_enable_attrib(C.uint(loc)) }
+func AttribPtr(loc uint32, size int32, typ uint32, normalized bool, stride int32, offset int) {
+	norm := C.uchar(0)
+	if normalized {
+		norm = 1
+	}
+	C.govr_attrib_ptr(C.uint(loc), C.int(size), C.uint(typ), norm, C.int(stride), C.long(offset))
+}
+func DrawElements(mode uint32, count int32, typ uint32) {
+	C.govr_draw_elements(C.uint(mode), C.int(count), C.uint(typ))
+}
+func DrawArrays(mode uint32, first, count int32) {
+	C.govr_draw_arrays(C.uint(mode), C.int(first), C.int(count))
+}
+
+func GenTexture() uint32 {
+	var t C.uint
+	C.govr_gen_texture(&t)
+	return uint32(t)
+}
+func BindTexture(target, tex uint32) { C.govr_bind_texture(C.uint(target), C.uint(tex)) }
+func TexImage2D(target uint32, internalFormat int32, w, h int32, format, typ uint32, pixels unsafe.Pointer) {
+	C.govr_tex_image_2d(C.uint(target), 0, C.int(internalFormat), C.int(w), C.int(h), 0,
+		C.uint(format), C.uint(typ), pixels)
+}
+func TexParamI(target, pname uint32, v int32) {
+	C.govr_tex_param_i(C.uint(target), C.uint(pname), C.int(v))
+}
+func ActiveTexture(unit uint32) { C.govr_active_texture(C.uint(unit)) }
+
+// RenderTarget is an offscreen color+depth framebuffer used for eye textures.
+type RenderTarget struct {
+	FBO, Tex, RBO uint32
+	W, H          int32
+}
+
+func NewRenderTarget(w, h int32) (*RenderTarget, error) {
+	rt := &RenderTarget{W: w, H: h}
+	rt.FBO = GenFramebuffer()
+	rt.Tex = GenTexture()
+	rt.RBO = GenRenderbuffer()
+
+	BindTexture(Texture2D, rt.Tex)
+	TexImage2D(Texture2D, int32(RGBA8), w, h, RGBA, UnsignedByte, nil)
+	TexParamI(Texture2D, TextureMinFilter, int32(Linear))
+	TexParamI(Texture2D, TextureMagFilter, int32(Linear))
+	TexParamI(Texture2D, TextureWrapS, int32(ClampToEdge))
+	TexParamI(Texture2D, TextureWrapT, int32(ClampToEdge))
+	BindTexture(Texture2D, 0)
+
+	BindRenderbuffer(rt.RBO)
+	RenderbufferStorage(w, h)
+	BindRenderbuffer(0)
+
+	BindFramebuffer(rt.FBO)
+	C.govr_fbo_texture_2d(C.uint(Framebuffer), C.uint(ColorAttachment0), C.uint(Texture2D), C.uint(rt.Tex))
+	C.govr_fbo_rbo(C.uint(Framebuffer), C.uint(DepthAttachment), C.uint(Renderbuffer), C.uint(rt.RBO))
+	status := uint32(C.govr_check_fbo(C.uint(Framebuffer)))
+	BindFramebuffer(0)
+	if status != FramebufferOK {
+		return nil, fmt.Errorf("framebuffer incomplete (status 0x%x)", status)
+	}
+	return rt, nil
+}
+
+func (rt *RenderTarget) Bind()   { BindFramebuffer(rt.FBO) }
+func (rt *RenderTarget) Unbind() { BindFramebuffer(0) }
+
+func GenFramebuffer() uint32 {
+	var f C.uint
+	C.govr_gen_fbo(&f)
+	return uint32(f)
+}
+func BindFramebuffer(fb uint32) { C.govr_bind_fbo(C.uint(fb)) }
+
+// CheckFramebuffer reports the completeness of the currently bound framebuffer.
+func CheckFramebuffer() uint32 { return uint32(C.govr_check_fbo(C.uint(Framebuffer))) }
+func GenRenderbuffer() uint32 {
+	var r C.uint
+	C.govr_gen_rbo(&r)
+	return uint32(r)
+}
+func BindRenderbuffer(rb uint32) { C.govr_bind_rbo(C.uint(rb)) }
+func RenderbufferStorage(w, h int32) {
+	C.govr_rbo_storage(C.uint(Renderbuffer), C.uint(DepthComponent24), C.int(w), C.int(h))
+}
+
+// ReadPixels copies the bound framebuffer into a tightly packed RGBA buffer.
+func ReadPixels(x, y, w, h int32, out []byte) {
+	C.govr_read_pixels(C.int(x), C.int(y), C.int(w), C.int(h), C.uint(RGBA),
+		C.uint(UnsignedByte), unsafe.Pointer(&out[0]))
+}
