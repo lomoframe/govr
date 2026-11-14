@@ -472,22 +472,40 @@ func (a *app) aimFloor() (mgl32.Vec3, bool) {
 	if a.vrDebug {
 		log.Printf("dbg ray origin=(%.2f %.2f %.2f) dir=(%.2f %.2f %.2f)", origin[0], origin[1], origin[2], dir[0], dir[1], dir[2])
 	}
-	if dir[1] > -0.05 {
-		// Not pointing at the floor: still give feedback by projecting the
-		// controller's horizontal direction a few metres ahead.
+	// Aiming at or above the horizon: follow the horizontal direction out to the
+	// edge of the plaza instead of snapping to a fixed short distance.
+	var hit mgl32.Vec3
+	if dir[1] > -0.02 {
 		horizontal := mgl32.Vec3{dir[0], 0, dir[2]}
 		if horizontal.Len() < 0.1 {
 			return mgl32.Vec3{}, false
 		}
-		horizontal = horizontal.Normalize()
-		return clampToPlaza(origin.Add(horizontal.Mul(5))), true
+		hit = origin.Add(horizontal.Normalize().Mul(60))
+	} else {
+		t := -origin[1] / dir[1]
+		if t <= 0 || t > 80 {
+			return mgl32.Vec3{}, false
+		}
+		hit = origin.Add(dir.Mul(t))
 	}
-	t := -origin[1] / dir[1]
-	if t <= 0 || t > 30 {
-		return mgl32.Vec3{}, false
+
+	target := a.minTeleportDistance(clampToPlaza(mgl32.Vec3{hit[0], 0, hit[2]}))
+	return clampToPlaza(target), true
+}
+
+// minTeleportDistance keeps hops at least min metres long so a short aim does
+// not turn into a pointless shuffle.
+func (a *app) minTeleportDistance(target mgl32.Vec3) mgl32.Vec3 {
+	const min = 3.0
+	d := mgl32.Vec3{target[0] - a.rigPos[0], 0, target[2] - a.rigPos[2]}
+	if d.Len() >= min {
+		return target
 	}
-	hit := origin.Add(dir.Mul(t))
-	return clampToPlaza(mgl32.Vec3{hit[0], 0, hit[2]}), true
+	if d.Len() < 0.01 {
+		d = mgl32.Vec3{0, 0, -1}
+	}
+	d = d.Normalize().Mul(min)
+	return mgl32.Vec3{a.rigPos[0] + d[0], 0, a.rigPos[2] + d[2]}
 }
 
 // modelPos is where the character stands in the plaza. It never moves.
