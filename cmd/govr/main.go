@@ -407,19 +407,68 @@ func (a *app) updateFromController(dt float32) {
 	}
 }
 
+// aimDirection picks the controller axis that points at the floor in front of
+// the player. Controller pose conventions differ between runtimes, so the axis
+// is chosen from the six signed basis vectors rather than hard-coded.
+func (a *app) aimDirection(world mgl32.Mat4) mgl32.Vec3 {
+	axes := [6]mgl32.Vec3{
+		{world[0], world[1], world[2]},
+		{-world[0], -world[1], -world[2]},
+		{world[4], world[5], world[6]},
+		{-world[4], -world[5], -world[6]},
+		{world[8], world[9], world[10]},
+		{-world[8], -world[9], -world[10]},
+	}
+
+	forward := mgl32.Vec3{0, 0, -1}
+	if head, ok := vr.Pose(0); ok {
+		hw := a.player().Mul4(head)
+		forward = hw.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3()
+	}
+	forward[1] = 0
+	if forward.Len() < 0.01 {
+		forward = mgl32.Vec3{0, 0, -1}
+	}
+	forward = forward.Normalize()
+
+	best := mgl32.Vec3{0, 0, -1}
+	bestScore := float32(-10)
+	for _, axis := range axes {
+		v := axis.Normalize()
+		if v[1] > 0.15 {
+			continue // pointing up; not an aim candidate
+		}
+		horizontal := mgl32.Vec3{v[0], 0, v[2]}
+		if horizontal.Len() < 0.05 {
+			continue
+		}
+		horizontal = horizontal.Normalize()
+		// Prefer axes aligned with the head's forward direction, then the ones
+		// pointing most steeply at the floor.
+		score := horizontal.Dot(forward) - 0.4*v[1]
+		if score > bestScore {
+			best, bestScore = v, score
+		}
+	}
+	return best
+}
+
 // aimFloor intersects the right controller's pointing ray with the floor.
 func (a *app) aimFloor() (mgl32.Vec3, bool) {
 	dev, _, ok := vr.Controller(vr.RightHand)
 	if !ok {
 		return mgl32.Vec3{}, false
 	}
-	pose, ok := vr.Pose(int(dev))
+	pose, ok := vr.ControllerAim(int(dev))
 	if !ok {
-		return mgl32.Vec3{}, false
+		// Fall back to the grip pose when the aim pose is not ready yet.
+		if pose, ok = vr.Pose(int(dev)); !ok {
+			return mgl32.Vec3{}, false
+		}
 	}
 	world := a.player().Mul4(pose)
 	origin := world.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
-	dir := world.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3().Normalize()
+	dir := a.aimDirection(world)
 	if a.vrDebug {
 		log.Printf("dbg ray origin=(%.2f %.2f %.2f) dir=(%.2f %.2f %.2f)", origin[0], origin[1], origin[2], dir[0], dir[1], dir[2])
 	}

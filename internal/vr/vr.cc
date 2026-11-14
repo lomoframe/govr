@@ -180,6 +180,26 @@ int govr_vr_is_quit_event(int event_type) {
     }
 }
 
+int govr_vr_controller_aim(unsigned int device, float *out16) {
+    if (g_sys == nullptr || device >= vr::k_unMaxTrackedDeviceCount) {
+        return 0;
+    }
+    vr::VRControllerState_t state;
+    memset(&state, 0, sizeof(state));
+    vr::TrackedDevicePose_t pose;
+    memset(&pose, 0, sizeof(pose));
+    if (!g_sys->GetControllerStateWithPose(vr::TrackingUniverseStanding,
+                                          static_cast<vr::TrackedDeviceIndex_t>(device),
+                                          &state, sizeof(state), &pose)) {
+        return 0;
+    }
+    if (!pose.bPoseIsValid) {
+        return 0;
+    }
+    mat34_to_mat4(pose.mDeviceToAbsoluteTracking, out16);
+    return 1;
+}
+
 int govr_vr_controller(int hand, unsigned int *device) {
     if (g_sys == nullptr) {
         return -1;

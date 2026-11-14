@@ -104,6 +104,15 @@ type ControllerState struct {
 	Menu, Stick      bool
 }
 
+// ControllerAim returns the pose whose -Z axis points at the aim target.
+func ControllerAim(device int) (mgl32.Mat4, bool) {
+	var m [16]float32
+	if C.govr_vr_controller_aim(C.uint(device), (*C.float)(unsafe.Pointer(&m[0]))) != 1 {
+		return mgl32.Ident4(), false
+	}
+	return mgl32.Mat4(m), true
+}
+
 // Controller resolves a hand role to a device and reads its current state.
 func Controller(hand int) (uint32, ControllerState, bool) {
 	var dev C.uint

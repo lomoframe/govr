@@ -33,6 +33,10 @@ int govr_vr_poll_event(int *event_type);
 /* Returns 1 when the event type means "application should exit". */
 int govr_vr_is_quit_event(int event_type);
 
+/* Aim pose of a controller (device -Z points where the user aims).
+ * Returns 0 when the pose is not valid yet. */
+int govr_vr_controller_aim(unsigned int device, float *out16);
+
 /* hand: 0 = left, 1 = right. Returns 0 and fills device when present. */
 int govr_vr_controller(int hand, unsigned int *device);
 /* Semantic button bits: 1 trigger, 2 grip, 4 A, 8 menu, 16 stick click. */
