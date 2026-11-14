@@ -60,7 +60,6 @@ type app struct {
 	markerValid  bool
 	aimDownDeg   float32
 	aimDist      float32
-	lastAxes     float64
 	vrDebug      bool
 	lastDebug    float64
 	heightM      float32
@@ -352,7 +351,6 @@ const (
 
 // updateFromController drives the player rig: left stick walks, right stick
 // turns, right trigger teleports to the pointed floor position.
-
 func (a *app) debugControllers() {
 	if !a.vrDebug {
 		return
@@ -412,67 +410,110 @@ func (a *app) updateFromController(dt float32) {
 	}
 }
 
+// aimDirection picks the controller axis that points at the floor in front of
+// the player. Controller pose conventions differ between runtimes, so the axis
+// is chosen from the six signed basis vectors rather than hard-coded.
+func (a *app) aimDirection(world mgl32.Mat4) mgl32.Vec3 {
+	axes := [6]mgl32.Vec3{
+		{world[0], world[1], world[2]},
+		{-world[0], -world[1], -world[2]},
+		{world[4], world[5], world[6]},
+		{-world[4], -world[5], -world[6]},
+		{world[8], world[9], world[10]},
+		{-world[8], -world[9], -world[10]},
+	}
+
+	forward := mgl32.Vec3{0, 0, -1}
+	if head, ok := vr.Pose(0); ok {
+		hw := a.player().Mul4(head)
+		forward = hw.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3()
+	}
+	forward[1] = 0
+	if forward.Len() < 0.01 {
+		forward = mgl32.Vec3{0, 0, -1}
+	}
+	forward = forward.Normalize()
+
+	best := mgl32.Vec3{0, 0, -1}
+	bestScore := float32(-10)
+	for _, axis := range axes {
+		v := axis.Normalize()
+		if v[1] > 0.15 {
+			continue // pointing up; not an aim candidate
+		}
+		horizontal := mgl32.Vec3{v[0], 0, v[2]}
+		if horizontal.Len() < 0.05 {
+			continue
+		}
+		horizontal = horizontal.Normalize()
+		// Prefer axes aligned with the head's forward direction, then the ones
+		// pointing most steeply at the floor.
+		score := horizontal.Dot(forward) - 0.4*v[1]
+		if score > bestScore {
+			best, bestScore = v, score
+		}
+	}
+	return best
+}
+
 // aimFloor intersects the right controller's pointing ray with the floor.
 func (a *app) aimFloor() (mgl32.Vec3, bool) {
-	if _, _, ok := vr.Controller(vr.RightHand); !ok {
-		return mgl32.Vec3{}, false
-	}
-	headPose, ok := vr.Pose(0)
+	dev, _, ok := vr.Controller(vr.RightHand)
 	if !ok {
 		return mgl32.Vec3{}, false
 	}
-	dev, _, _ := vr.Controller(vr.RightHand)
-	handPose, ok := vr.ControllerAim(int(dev))
+	pose, ok := vr.ControllerAim(int(dev))
 	if !ok {
-		if handPose, ok = vr.Pose(int(dev)); !ok {
+		// Fall back to the grip pose when the aim pose is not ready yet.
+		if pose, ok = vr.Pose(int(dev)); !ok {
 			return mgl32.Vec3{}, false
 		}
 	}
+	world := a.player().Mul4(pose)
+	dir := a.aimDirection(world)
 
-	headWorld := a.player().Mul4(headPose)
-	handWorld := a.player().Mul4(handPose)
-	head := headWorld.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
-	hand := handWorld.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
-
-	// Direction and pitch come from where the hand is relative to the head.
-	// The controller's rotation matrix is never read, so wrist roll (and any
-	// other twist) cannot influence the result.
-	delta := mgl32.Vec3{hand[0] - head[0], hand[1] - head[1], hand[2] - head[2]}
-	horizontal := mgl32.Vec3{delta[0], 0, delta[2]}
-	reach := horizontal.Len()
-	if reach < 0.05 {
-		horizontal = headWorld.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3()
-		horizontal[1] = 0
-		if horizontal.Len() < 0.01 {
-			horizontal = mgl32.Vec3{0, 0, -1}
-		}
-	}
-	bearing := horizontal.Normalize()
-
+	// Map the controller's pitch to a distance instead of intersecting the ray
+	// with the floor: near the horizon a ray intersection explodes, which makes
+	// far targets feel unreachable without lifting the hand absurdly high.
+	// Calibrated on device: the pitch the player naturally uses for a 3 m hop
+	// averages ~59 deg below level, and level aim reaches the far wall.
 	const (
 		minDist    = 3.0
 		maxDist    = 11.5
 		maxDownDeg = 59.0
 	)
-	// Positive pitch = hand below the head.
-	pitch := float32(math.Atan2(float64(-delta[1]), math.Max(float64(reach), 0.01)))
-	t := 1 - pitch/float32(maxDownDeg*math.Pi/180)
+	down := clamp(-dir[1], 0, 1)
+	depression := float32(math.Asin(float64(down))) // radians below level
+	t := 1 - depression/float32(maxDownDeg*math.Pi/180)
 	t = clamp(t, 0, 1)
-	t = t * t * (3 - 2*t)
+	t = t * t * (3 - 2*t) // smoothstep keeps the middle of the range responsive
 	dist := minDist + (maxDist-minDist)*t
 
+	horizontal := mgl32.Vec3{dir[0], 0, dir[2]}
+	if horizontal.Len() < 0.2 {
+		if head, ok := vr.Pose(0); ok {
+			hw := a.player().Mul4(head)
+			horizontal = hw.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3()
+		}
+	}
+	horizontal[1] = 0
+	if horizontal.Len() < 0.01 {
+		horizontal = mgl32.Vec3{0, 0, -1}
+	}
+	horizontal = horizontal.Normalize()
+
 	target := mgl32.Vec3{
-		a.rigPos[0] + bearing[0]*dist,
+		a.rigPos[0] + horizontal[0]*dist,
 		0,
-		a.rigPos[2] + bearing[2]*dist,
+		a.rigPos[2] + horizontal[2]*dist,
 	}
 	target = clampToPlaza(target)
 
-	a.aimDownDeg = pitch * 180 / math.Pi
+	a.aimDownDeg = depression * 180 / math.Pi
 	a.aimDist = dist
 	if a.vrDebug {
-		log.Printf("dbg aim bearing=(%.2f %.2f) pitch=%.0f° dist=%.2f target=(%.2f %.2f)",
-			bearing[0], bearing[2], a.aimDownDeg, dist, target[0], target[2])
+		log.Printf("dbg aim dir=(%.2f %.2f %.2f) down=%.0f° dist=%.2f target=(%.2f %.2f)",
+			dir[0], dir[1], dir[2], depression*180/math.Pi, dist, target[0], target[2])
 	}
 	return target, true
 }
