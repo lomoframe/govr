@@ -58,6 +58,8 @@ type app struct {
 	teleportHeld bool
 	markerPos    mgl32.Vec3
 	markerValid  bool
+	aimDownDeg   float32
+	aimDist      float32
 	vrDebug      bool
 	lastDebug    float64
 	heightM      float32
@@ -399,7 +401,8 @@ func (a *app) updateFromController(dt float32) {
 		} else {
 			if a.teleportHeld && a.markerValid {
 				a.rigPos = a.markerPos
-				log.Printf("teleport to (%.2f, %.2f)", a.rigPos[0], a.rigPos[2])
+				log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f)",
+					a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2])
 			}
 			a.teleportHeld = false
 			a.markerValid = false
@@ -472,10 +475,12 @@ func (a *app) aimFloor() (mgl32.Vec3, bool) {
 	// Map the controller's pitch to a distance instead of intersecting the ray
 	// with the floor: near the horizon a ray intersection explodes, which makes
 	// far targets feel unreachable without lifting the hand absurdly high.
+	// Calibrated on device: the pitch the player naturally uses for a 3 m hop
+	// averages ~59 deg below level, and level aim reaches the far wall.
 	const (
 		minDist    = 3.0
 		maxDist    = 11.5
-		maxDownDeg = 45.0
+		maxDownDeg = 59.0
 	)
 	down := clamp(-dir[1], 0, 1)
 	depression := float32(math.Asin(float64(down))) // radians below level
@@ -504,6 +509,8 @@ func (a *app) aimFloor() (mgl32.Vec3, bool) {
 	}
 	target = clampToPlaza(target)
 
+	a.aimDownDeg = depression * 180 / math.Pi
+	a.aimDist = dist
 	if a.vrDebug {
 		log.Printf("dbg aim dir=(%.2f %.2f %.2f) down=%.0f° dist=%.2f target=(%.2f %.2f)",
 			dir[0], dir[1], dir[2], depression*180/math.Pi, dist, target[0], target[2])
