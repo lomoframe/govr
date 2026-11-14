@@ -472,22 +472,29 @@ func (a *app) aimFloor() (mgl32.Vec3, bool) {
 	world := a.player().Mul4(pose)
 	dir := a.aimDirection(world)
 
-	// Map the controller's pitch to a distance instead of intersecting the ray
-	// with the floor: near the horizon a ray intersection explodes, which makes
-	// far targets feel unreachable without lifting the hand absurdly high.
-	// Calibrated on device: the pitch the player naturally uses for a 3 m hop
-	// averages ~59 deg below level, and level aim reaches the far wall.
+	// Two-point calibration measured on device, with no 3 m floor:
+	//   85 deg below level -> 0.8 m (steepest, closest)
+	//   59 deg            -> 3 m   (earlier three-sample calibration)
+	//   17.6 deg          -> 11 m  (three samples: 15.9, 15.8, 21.1)
 	const (
-		minDist    = 3.0
-		maxDist    = 11.5
-		maxDownDeg = 59.0
+		nearPitch = 85.0
+		nearDist  = 0.8
+		midPitch  = 59.0
+		midDist   = 3.0
+		farPitch  = 17.6
+		farDist   = 11.0
 	)
 	down := clamp(-dir[1], 0, 1)
-	depression := float32(math.Asin(float64(down))) // radians below level
-	t := 1 - depression/float32(maxDownDeg*math.Pi/180)
-	t = clamp(t, 0, 1)
-	t = t * t * (3 - 2*t) // smoothstep keeps the middle of the range responsive
-	dist := minDist + (maxDist-minDist)*t
+	depression := float32(math.Asin(float64(down)))
+	pitchDeg := depression * 180 / math.Pi
+	var dist float32
+	if pitchDeg >= midPitch {
+		t := clamp((pitchDeg-midPitch)/(nearPitch-midPitch), 0, 1)
+		dist = midDist + (nearDist-midDist)*t
+	} else {
+		t := clamp((midPitch-pitchDeg)/(midPitch-farPitch), 0, 1)
+		dist = midDist + (farDist-midDist)*t
+	}
 
 	horizontal := mgl32.Vec3{dir[0], 0, dir[2]}
 	if horizontal.Len() < 0.2 {
