@@ -60,9 +60,12 @@ type app struct {
 	markerValid  bool
 	aimDownDeg   float32
 	aimDist      float32
-	vrDebug      bool
-	lastDebug    float64
-	heightM      float32
+	// aimAxis locks the device axis used for aiming on the first valid pose,
+	// so wrist roll can never change the bearing.
+	aimAxis   int
+	vrDebug   bool
+	lastDebug float64
+	heightM   float32
 }
 
 func main() {
@@ -150,6 +153,7 @@ func main() {
 		hasScene:  backdrop != nil,
 		vrDebug:   *vrDebug,
 		rigPos:    mgl32.Vec3{0, 0, 0},
+		aimAxis:   -1,
 		heightM:   float32(*heightM),
 		animSpeed: float32(*animSpeed),
 		lastTime:  glfw.GetTime(),
@@ -410,50 +414,65 @@ func (a *app) updateFromController(dt float32) {
 	}
 }
 
-// aimDirection picks the controller axis that points at the floor in front of
+// aimLocalAxes are the six signed device axes in device space.
+var aimLocalAxes = [6]mgl32.Vec3{
+	{1, 0, 0}, {-1, 0, 0},
+	{0, 1, 0}, {0, -1, 0},
+	{0, 0, 1}, {0, 0, -1},
+}
+
+// aimDirection returns the device axis the player aims along. It is chosen once
+// and then locked: rolling the wrist cannot change the bearing, only that
+// axis' pitch drives the teleport distance.
 // the player. Controller pose conventions differ between runtimes, so the axis
 // is chosen from the six signed basis vectors rather than hard-coded.
 func (a *app) aimDirection(world mgl32.Mat4) mgl32.Vec3 {
-	axes := [6]mgl32.Vec3{
-		{world[0], world[1], world[2]},
-		{-world[0], -world[1], -world[2]},
-		{world[4], world[5], world[6]},
-		{-world[4], -world[5], -world[6]},
-		{world[8], world[9], world[10]},
-		{-world[8], -world[9], -world[10]},
+	worldAxis := func(i int) mgl32.Vec3 {
+		v := world.Mul4x1(aimLocalAxes[i].Vec4(0)).Vec3()
+		if v.Len() < 0.01 {
+			return mgl32.Vec3{0, 0, -1}
+		}
+		return v.Normalize()
 	}
 
-	forward := mgl32.Vec3{0, 0, -1}
-	if head, ok := vr.Pose(0); ok {
-		hw := a.player().Mul4(head)
-		forward = hw.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3()
-	}
-	forward[1] = 0
-	if forward.Len() < 0.01 {
-		forward = mgl32.Vec3{0, 0, -1}
-	}
-	forward = forward.Normalize()
+	if a.aimAxis < 0 {
+		forward := mgl32.Vec3{0, 0, -1}
+		if head, ok := vr.Pose(0); ok {
+			hw := a.player().Mul4(head)
+			forward = hw.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3()
+		}
+		forward[1] = 0
+		if forward.Len() < 0.01 {
+			forward = mgl32.Vec3{0, 0, -1}
+		}
+		forward = forward.Normalize()
 
-	best := mgl32.Vec3{0, 0, -1}
-	bestScore := float32(-10)
-	for _, axis := range axes {
-		v := axis.Normalize()
-		if v[1] > 0.15 {
-			continue // pointing up; not an aim candidate
+		best, bestScore := -1, float32(-10)
+		for i := range aimLocalAxes {
+			v := worldAxis(i)
+			if v[1] > 0.15 {
+				continue // pointing up is not an aim candidate
+			}
+			horizontal := mgl32.Vec3{v[0], 0, v[2]}
+			if horizontal.Len() < 0.05 {
+				continue
+			}
+			score := horizontal.Normalize().Dot(forward) - 0.4*v[1]
+			if score > bestScore {
+				best, bestScore = i, score
+			}
 		}
-		horizontal := mgl32.Vec3{v[0], 0, v[2]}
-		if horizontal.Len() < 0.05 {
-			continue
-		}
-		horizontal = horizontal.Normalize()
-		// Prefer axes aligned with the head's forward direction, then the ones
-		// pointing most steeply at the floor.
-		score := horizontal.Dot(forward) - 0.4*v[1]
-		if score > bestScore {
-			best, bestScore = v, score
+		if best >= 0 {
+			a.aimAxis = best
+			if a.vrDebug {
+				log.Printf("dbg aim axis locked=%d local=%v", best, aimLocalAxes[best])
+			}
 		}
 	}
-	return best
+	if a.aimAxis < 0 {
+		return mgl32.Vec3{0, 0, -1}
+	}
+	return worldAxis(a.aimAxis)
 }
 
 // aimFloor intersects the right controller's pointing ray with the floor.
