@@ -50,11 +50,21 @@ type app struct {
 	paused    bool
 	palette   []mgl32.Mat4
 	lastTime  float64
-	spaceDown bool
+	pauseDown bool
+	dt        float32
 
 	// The model is fixed in the world; locomotion moves the player rig.
 	rigPos       mgl32.Vec3
 	rigYaw       float32
+	rigY         float32
+	vy           float32
+	grounded     bool
+	jumpHeld     bool
+	viewPitch    float32
+	orbit        bool
+	platforms    []scene.Platform
+	fireworks    *gfx.Fireworks
+	levelDone    bool
 	teleportHeld bool
 	markerPos    mgl32.Vec3
 	markerValid  bool
@@ -81,6 +91,7 @@ func main() {
 	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
 	vrDebug := flag.Bool("vr-debug", false, "log controller input and teleport aiming once per second")
+	orbitCam := flag.Bool("orbit", false, "desktop only: use the orbit preview camera instead of following the player")
 	flag.Parse()
 
 	// The binding ships GLFW 3.3 statically, which only knows the X11 backend.
@@ -120,6 +131,7 @@ func main() {
 		*modelPath, len(m.Primitives), verts, m.Height(), m.Texture != nil)
 
 	var backdrop *scene.Scene
+	var platforms []scene.Platform
 	switch *sceneName {
 	case "plaza":
 		backdrop = scene.Plaza()
@@ -128,13 +140,18 @@ func main() {
 		log.Fatalf("unknown -scene %q (want plaza or void)", *sceneName)
 	}
 	if backdrop != nil {
-		log.Printf("scene %q: %d parts", backdrop.Name, len(backdrop.Parts))
+		log.Printf("scene %q: %d parts, %d platforms", backdrop.Name, len(backdrop.Parts), len(backdrop.Platforms))
 		bg = [3]float32{backdrop.FogColor[0], backdrop.FogColor[1], backdrop.FogColor[2]}
+		platforms = backdrop.Platforms
 	}
 
 	renderer, err := gfx.New(m, m.Texture, backdrop)
 	if err != nil {
 		log.Fatalf("renderer: %v", err)
+	}
+	fireworks, err := gfx.NewFireworks()
+	if err != nil {
+		log.Fatalf("fireworks: %v", err)
 	}
 
 	cam := gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0}
@@ -150,9 +167,16 @@ func main() {
 		hasScene:  backdrop != nil,
 		vrDebug:   *vrDebug,
 		rigPos:    mgl32.Vec3{0, 0, 0},
+		grounded:  true,
+		orbit:     *orbitCam,
+		platforms: platforms,
+		fireworks: fireworks,
 		heightM:   float32(*heightM),
 		animSpeed: float32(*animSpeed),
 		lastTime:  glfw.GetTime(),
+	}
+	if a.orbit {
+		log.Printf("orbit preview camera (player-follow camera disabled)")
 	}
 
 	if *playAnim && len(m.Animations) > 0 {
@@ -228,7 +252,17 @@ func main() {
 				a.loggedVR = true
 				a.logVRTracking()
 			}
-			a.updateFromController(float32(1.0 / 90.0))
+			a.updateFromController(a.dt)
+		} else {
+			a.updateDesktop(a.dt)
+		}
+		a.updatePhysics(a.dt)
+		a.checkGoal()
+		if a.fireworks != nil {
+			a.fireworks.Update(a.dt)
+		}
+
+		if a.vrActive {
 			a.renderEyes()
 		}
 
@@ -279,6 +313,7 @@ func (a *app) advanceAnimation() {
 	if dt > 0.1 {
 		dt = 0.1 // avoid a huge jump after a stall
 	}
+	a.dt = dt
 
 	if a.anim != nil && !a.paused {
 		a.animTime += dt * a.animSpeed
@@ -295,20 +330,25 @@ func (a *app) handleInput() {
 	if a.win.GetKey(glfw.KeyEscape) == glfw.Press {
 		a.win.SetShouldClose(true)
 	}
-	if a.win.GetKey(glfw.KeySpace) == glfw.Press {
-		if !a.spaceDown {
-			a.spaceDown = true
+	if a.win.GetKey(glfw.KeyP) == glfw.Press {
+		if !a.pauseDown {
+			a.pauseDown = true
 			a.paused = !a.paused
 			log.Printf("animation paused=%v (t=%.2fs)", a.paused, a.animTime)
 		}
 	} else {
-		a.spaceDown = false
+		a.pauseDown = false
 	}
 	if a.win.GetKey(glfw.KeyR) == glfw.Press {
-		if a.hasScene {
-			a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.05, -3.0}, Yaw: 0.20, Pitch: 0.14, Dist: 6.0}
+		if a.orbitCamera() {
+			if a.hasScene {
+				a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.05, -3.0}, Yaw: 0.20, Pitch: 0.14, Dist: 6.0}
+			} else {
+				a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0}
+			}
 		} else {
-			a.cam = gfx.OrbitCamera{Target: mgl32.Vec3{0, 1.0, -2}, Yaw: 0.32, Pitch: 0.10, Dist: 3.0}
+			a.rigYaw = 0
+			a.viewPitch = 0
 		}
 	}
 
@@ -324,11 +364,12 @@ func (a *app) handleInput() {
 	left := a.win.GetMouseButton(glfw.MouseButton1) == glfw.Press
 	right := a.win.GetMouseButton(glfw.MouseButton2) == glfw.Press
 
+	orbit := a.orbitCamera()
 	switch {
-	case left:
+	case orbit && left:
 		a.cam.Yaw -= dx * 0.008
 		a.cam.Pitch = clamp(a.cam.Pitch+dy*0.008, -1.35, 1.35)
-	case right:
+	case orbit && right:
 		// Pan the orbit target in the camera's screen plane.
 		rightDir := mgl32.Vec3{
 			float32(math.Cos(float64(a.cam.Yaw))), 0, -float32(math.Sin(float64(a.cam.Yaw))),
@@ -336,21 +377,69 @@ func (a *app) handleInput() {
 		upDir := mgl32.Vec3{0, 1, 0}
 		scale := a.cam.Dist * 0.0012
 		a.cam.Target = a.cam.Target.Add(rightDir.Mul(-dx * scale)).Add(upDir.Mul(dy * scale))
+	case !orbit && left && !a.vrActive:
+		// First-person look: yaw turns the rig, pitch only tilts the window view.
+		a.rigYaw -= dx * 0.005
+		a.viewPitch = clamp(a.viewPitch-dy*0.005, -1.3, 1.3)
 	}
 
-	if a.scroll != 0 {
+	if orbit && a.scroll != 0 {
 		a.cam.Dist = clamp(a.cam.Dist*float32(math.Exp(-a.scroll*0.12)), 1.1, 16)
-		a.scroll = 0
 	}
+	a.scroll = 0
 }
 
+// orbitCamera reports whether the desktop window uses the orbit preview
+// instead of following the player. The mesh-only scene has no player space,
+// so it always keeps the orbit rig.
+func (a *app) orbitCamera() bool { return a.orbit || !a.hasScene }
+
 const (
-	walkSpeed = 2.2 // metres per second on the left stick
+	walkSpeed = 2.2 // metres per second on the left stick or WASD
 	turnSpeed = 1.9 // radians per second on the right stick
+	gravity   = 11.0
+	jumpSpeed = 5.6
+	stepUp    = 0.35
 )
 
+// updateDesktop drives the player rig from the keyboard when no headset is
+// driving it: WASD walks, Space hops, the mouse looks around.
+func (a *app) updateDesktop(dt float32) {
+	if a.orbitCamera() {
+		return
+	}
+	var forward, strafe float32
+	if a.win.GetKey(glfw.KeyW) == glfw.Press || a.win.GetKey(glfw.KeyUp) == glfw.Press {
+		forward += 1
+	}
+	if a.win.GetKey(glfw.KeyS) == glfw.Press || a.win.GetKey(glfw.KeyDown) == glfw.Press {
+		forward -= 1
+	}
+	if a.win.GetKey(glfw.KeyD) == glfw.Press || a.win.GetKey(glfw.KeyRight) == glfw.Press {
+		strafe += 1
+	}
+	if a.win.GetKey(glfw.KeyA) == glfw.Press || a.win.GetKey(glfw.KeyLeft) == glfw.Press {
+		strafe -= 1
+	}
+	if forward != 0 || strafe != 0 {
+		if l := float32(math.Sqrt(float64(forward*forward + strafe*strafe))); l > 1 {
+			forward /= l
+			strafe /= l
+		}
+		fwd := mgl32.Vec3{-float32(math.Sin(float64(a.rigYaw))), 0, -float32(math.Cos(float64(a.rigYaw)))}
+		right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
+		a.moveRig(fwd.Mul(forward * walkSpeed * dt).Add(right.Mul(strafe * walkSpeed * dt)))
+	}
+
+	space := a.win.GetKey(glfw.KeySpace) == glfw.Press
+	if space && !a.jumpHeld {
+		a.tryJump()
+	}
+	a.jumpHeld = space
+}
+
 // updateFromController drives the player rig: left stick walks, right stick
-// turns, right trigger teleports to the pointed floor position.
+// turns, A jumps and the right trigger teleports to the aimed surface.
 func (a *app) debugControllers() {
 	if !a.vrDebug {
 		return
@@ -374,22 +463,27 @@ func (a *app) debugControllers() {
 
 func (a *app) updateFromController(dt float32) {
 	a.debugControllers()
-	if _, st, ok := vr.Controller(vr.LeftHand); ok && (st.AxisX != 0 || st.AxisY != 0) {
-		forward := mgl32.Vec3{-float32(math.Sin(float64(a.rigYaw))), 0, -float32(math.Cos(float64(a.rigYaw)))}
-		right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
-		move := forward.Mul(st.AxisY * dt * walkSpeed).Add(right.Mul(st.AxisX * dt * walkSpeed))
-		a.rigPos = clampToPlaza(a.rigPos.Add(move))
+	jumpPressed := false
+	if _, st, ok := vr.Controller(vr.LeftHand); ok {
+		jumpPressed = jumpPressed || st.A
+		if st.AxisX != 0 || st.AxisY != 0 {
+			forward := mgl32.Vec3{-float32(math.Sin(float64(a.rigYaw))), 0, -float32(math.Cos(float64(a.rigYaw)))}
+			right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
+			move := forward.Mul(st.AxisY * dt * walkSpeed).Add(right.Mul(st.AxisX * dt * walkSpeed))
+			a.moveRig(move)
+		}
 	}
 	if _, st, ok := vr.Controller(vr.RightHand); ok {
+		jumpPressed = jumpPressed || st.A
 		if st.AxisX != 0 {
 			a.rigYaw -= st.AxisX * dt * turnSpeed
 		}
 		if st.TriggerAxis > 0.3 || st.Trigger {
 			// Aim while held, move on release.
-			if target, ok := a.aimFloor(); ok {
+			if target, ok := a.aimTarget(); ok {
 				a.markerPos, a.markerValid = target, true
 				if a.vrDebug {
-					log.Printf("dbg aim hit=(%.2f %.2f) trigger=%.2f", target[0], target[2], st.TriggerAxis)
+					log.Printf("dbg aim hit=(%.2f %.2f y=%.2f) trigger=%.2f", target[0], target[2], target[1], st.TriggerAxis)
 				}
 			} else {
 				a.markerValid = false
@@ -400,14 +494,150 @@ func (a *app) updateFromController(dt float32) {
 			a.teleportHeld = true
 		} else {
 			if a.teleportHeld && a.markerValid {
-				a.rigPos = a.markerPos
-				log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f)",
-					a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2])
+				a.rigPos = mgl32.Vec3{a.markerPos[0], 0, a.markerPos[2]}
+				a.rigY = a.markerPos[1]
+				a.vy = 0
+				a.grounded = true
+				log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f y=%.2f)",
+					a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2], a.rigY)
 			}
 			a.teleportHeld = false
 			a.markerValid = false
 		}
 	}
+
+	if jumpPressed && !a.jumpHeld {
+		a.tryJump()
+	}
+	a.jumpHeld = jumpPressed
+}
+
+// moveRig applies a horizontal step, treating the plaza wall, the gate piers
+// and the sides of higher platforms as obstacles.
+func (a *app) moveRig(move mgl32.Vec3) {
+	nx := a.rigPos[0] + move[0]
+	nz := a.rigPos[2] + move[2]
+
+	// The north gate is the only opening in the wall; the radial clamp keeps
+	// the player inside everywhere else. The tolerance stops floating point
+	// rounding from reporting "already outside" right after a clamp.
+	inside := plazaDistance(a.rigPos[0], a.rigPos[2]) <= plazaRadius+0.3
+	if inside && plazaDistance(nx, nz) > plazaRadius {
+		throughGate := absf(nx) <= 1.05 && nz < plazaCentre[2]-plazaRadius
+		if !throughGate {
+			d := mgl32.Vec3{nx - plazaCentre[0], 0, nz - plazaCentre[2]}
+			if l := d.Len(); l > 0.0001 {
+				s := plazaRadius / l
+				nx = plazaCentre[0] + d[0]*s
+				nz = plazaCentre[2] + d[2]*s
+			}
+		}
+	}
+
+	// Keep the player inside the gate opening while passing through the wall.
+	if nz > scene.GateZ-2.0 && nz < scene.GateZ+2.0 {
+		nx = clamp(nx, -1.05, 1.05)
+	}
+
+	// A platform side higher than a step blocks the move instead of letting
+	// the player walk into the void underneath it.
+	for _, p := range a.platforms {
+		if p.Top <= a.rigY+stepUp {
+			continue
+		}
+		if absf(nx-p.Center[0]) <= p.Half[0]+0.1 && absf(nz-p.Center[1]) <= p.Half[1]+0.1 {
+			return
+		}
+	}
+
+	a.rigPos[0], a.rigPos[2] = nx, nz
+}
+
+// tryJump starts a hop if the player is standing on something.
+func (a *app) tryJump() {
+	if !a.grounded {
+		return
+	}
+	a.vy = jumpSpeed
+	a.grounded = false
+}
+
+// groundAt returns the highest walkable top at (x, z) that is not above
+// maxTop. The plaza floor and the level's platform slabs are considered.
+func (a *app) groundAt(x, z, maxTop float32) (float32, bool) {
+	best, found := float32(0), false
+	if plazaDistance(x, z) <= plazaFloorRadius && maxTop >= 0 {
+		best, found = 0, true
+	}
+	for _, p := range a.platforms {
+		if p.Top > maxTop {
+			continue
+		}
+		if absf(x-p.Center[0]) <= p.Half[0]+0.14 && absf(z-p.Center[1]) <= p.Half[1]+0.14 {
+			if !found || p.Top > best {
+				best, found = p.Top, true
+			}
+		}
+	}
+	return best, found
+}
+
+// updatePhysics keeps the rig on the ground, applies gravity while airborne
+// and puts the player back on the bridge after a missed jump.
+func (a *app) updatePhysics(dt float32) {
+	if a.grounded {
+		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], a.rigY+stepUp); ok && s >= a.rigY-0.3 {
+			a.rigY = s
+			return
+		}
+		a.grounded = false
+		a.vy = 0
+	}
+
+	prevY := a.rigY
+	a.vy -= gravity * dt
+	a.rigY += a.vy * dt
+	if a.vy <= 0 {
+		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], prevY+0.02); ok && a.rigY <= s {
+			a.rigY = s
+			a.vy = 0
+			a.grounded = true
+			return
+		}
+	}
+
+	if a.rigY < -9 {
+		log.Printf("missed a jump — back to the bridge")
+		a.rigPos = mgl32.Vec3{0, 0, scene.RespawnZ}
+		a.rigY = 0
+		a.vy = 0
+		a.grounded = true
+	}
+}
+
+// checkGoal starts the fireworks once the player stands on the goal slab.
+func (a *app) checkGoal() {
+	if a.levelDone || a.fireworks == nil {
+		return
+	}
+	for _, p := range a.platforms {
+		if !p.Goal || !a.grounded || absf(a.rigY-p.Top) > 0.2 {
+			continue
+		}
+		if absf(a.rigPos[0]-p.Center[0]) <= p.Half[0] &&
+			absf(a.rigPos[2]-p.Center[1]) <= p.Half[1] {
+			a.levelDone = true
+			a.fireworks.Start(mgl32.Vec3{p.Center[0], p.Top, p.Center[1]})
+			log.Printf("level clear: fireworks over the goal platform")
+			return
+		}
+	}
+}
+
+// plazaDistance is the horizontal distance from the plaza centre.
+func plazaDistance(x, z float32) float32 {
+	dx, dz := x-plazaCentre[0], z-plazaCentre[2]
+	return float32(math.Sqrt(float64(dx*dx + dz*dz)))
 }
 
 // aimDirection picks the controller axis that points at the floor in front of
@@ -456,8 +686,10 @@ func (a *app) aimDirection(world mgl32.Mat4) mgl32.Vec3 {
 	return best
 }
 
-// aimFloor intersects the right controller's pointing ray with the floor.
-func (a *app) aimFloor() (mgl32.Vec3, bool) {
+// aimTarget turns the right controller's pointing direction and the
+// calibrated pitch-to-distance curve into a landing spot. Any walkable surface
+// is fair game: the plaza floor, the bridge or one of the floating slabs.
+func (a *app) aimTarget() (mgl32.Vec3, bool) {
 	dev, _, ok := vr.Controller(vr.RightHand)
 	if !ok {
 		return mgl32.Vec3{}, false
@@ -514,13 +746,23 @@ func (a *app) aimFloor() (mgl32.Vec3, bool) {
 		0,
 		a.rigPos[2] + horizontal[2]*dist,
 	}
-	target = clampToPlaza(target)
+	// Land on whatever surface is under the aimed point (the plaza floor, the
+	// bridge or a slab top). Aiming into the void has no landing spot.
+	top, ok := a.groundAt(target[0], target[2], math.MaxFloat32)
+	if !ok {
+		if a.vrDebug {
+			log.Printf("dbg aim down=%.0f° dist=%.2f target=(%.2f %.2f) → void",
+				depression*180/math.Pi, dist, target[0], target[2])
+		}
+		return mgl32.Vec3{}, false
+	}
+	target[1] = top
 
 	a.aimDownDeg = depression * 180 / math.Pi
 	a.aimDist = dist
 	if a.vrDebug {
-		log.Printf("dbg aim dir=(%.2f %.2f %.2f) down=%.0f° dist=%.2f target=(%.2f %.2f)",
-			dir[0], dir[1], dir[2], depression*180/math.Pi, dist, target[0], target[2])
+		log.Printf("dbg aim dir=(%.2f %.2f %.2f) down=%.0f° dist=%.2f target=(%.2f %.2f y=%.2f)",
+			dir[0], dir[1], dir[2], depression*180/math.Pi, dist, target[0], target[2], top)
 	}
 	return target, true
 }
@@ -541,21 +783,17 @@ func (a *app) placement() mgl32.Mat4 {
 
 // player is the rig transform applied to the tracked head pose.
 func (a *app) player() mgl32.Mat4 {
-	return mgl32.Translate3D(a.rigPos[0], 0, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
+	return mgl32.Translate3D(a.rigPos[0], a.rigY, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
 }
 
 // plazaCentre and plazaRadius keep the player inside the walls.
 var plazaCentre = mgl32.Vec3{0, 0, -8}
 
-const plazaRadius = 12.0
-
-func clampToPlaza(p mgl32.Vec3) mgl32.Vec3 {
-	d := mgl32.Vec3{p[0] - plazaCentre[0], 0, p[2] - plazaCentre[2]}
-	if l := d.Len(); l > plazaRadius {
-		d = d.Mul(plazaRadius / l)
-	}
-	return mgl32.Vec3{plazaCentre[0] + d[0], 0, plazaCentre[2] + d[2]}
-}
+const (
+	plazaRadius = 12.0
+	// The paved floor reaches a little further than the wall clamp.
+	plazaFloorRadius = 13.2
+)
 
 var bg = [3]float32{0.035, 0.042, 0.058}
 
@@ -582,6 +820,9 @@ func (a *app) renderEyes() {
 		a.captureEye(eye, rt)
 		gl.Flush()
 		a.renderer.DrawMarker(view, proj, a.markerPos, a.markerValid)
+		if a.fireworks != nil {
+			a.fireworks.Draw(view, proj)
+		}
 		rt.Unbind()
 
 		if err := vr.Submit(eye, rt.Tex); err != nil {
@@ -598,8 +839,36 @@ func (a *app) renderWindow() {
 	gl.BindFramebuffer(0)
 	gl.Viewport(0, 0, int32(w), int32(h))
 	aspect := float32(w) / float32(h)
-	proj := mgl32.Perspective(float32(55*math.Pi/180), aspect, 0.05, 400)
-	a.renderer.Draw(a.cam.View(), proj, a.placement(), a.palette, a.cam.Eye(), bg)
+	view, eye, fov := a.windowCamera()
+	proj := mgl32.Perspective(fov, aspect, 0.05, 400)
+	a.renderer.Draw(view, proj, a.placement(), a.palette, eye, bg)
+	if a.fireworks != nil {
+		a.fireworks.Draw(view, proj)
+	}
+}
+
+// windowCamera follows the player by default: with a headset it mirrors the
+// tracked head pose, without one it stands at the rig's eye height using the
+// desktop yaw/pitch. The -orbit flag keeps the old inspect-the-model camera.
+func (a *app) windowCamera() (mgl32.Mat4, mgl32.Vec3, float32) {
+	if a.orbitCamera() {
+		return a.cam.View(), a.cam.Eye(), float32(55 * math.Pi / 180)
+	}
+	if a.vrActive {
+		if head, ok := vr.Pose(0); ok {
+			m := a.player().Mul4(head)
+			eye := m.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
+			return m.Inv(), eye, float32(90 * math.Pi / 180)
+		}
+	}
+	eye := mgl32.Vec3{a.rigPos[0], a.rigY + 1.65, a.rigPos[2]}
+	cp := float32(math.Cos(float64(a.viewPitch)))
+	dir := mgl32.Vec3{
+		-float32(math.Sin(float64(a.rigYaw))) * cp,
+		float32(math.Sin(float64(a.viewPitch))),
+		-float32(math.Cos(float64(a.rigYaw))) * cp,
+	}
+	return mgl32.LookAtV(eye, eye.Add(dir), mgl32.Vec3{0, 1, 0}), eye, float32(70 * math.Pi / 180)
 }
 
 // captureEye dumps an eye texture once so the VR content can be inspected
@@ -653,6 +922,14 @@ func clamp(v, lo, hi float32) float32 {
 	}
 	if v > hi {
 		return hi
+	}
+	return v
+}
+
+// absf is the float32 absolute value; math.Abs works on float64.
+func absf(v float32) float32 {
+	if v < 0 {
+		return -v
 	}
 	return v
 }

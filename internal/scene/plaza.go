@@ -75,10 +75,13 @@ func Plaza() *Scene {
 			lintel := [3]float32{pos[0], 5.1, pos[2]}
 			gates.box(lintel, [3]float32{chord, 2.6, 1.35}, a, shade(stone, 0.97))
 			gates.box([3]float32{pos[0], 6.55, pos[2]}, [3]float32{chord + 0.5, 0.3, 1.6}, a, gold)
-			// A wall a few metres beyond the gate keeps the opening from
-			// reading as a flat hole into the sky.
-			beyond := add(pos, [3]float32{dir[0] * 5, 0, dir[2] * 5})
-			gates.box([3]float32{beyond[0], 3.4, beyond[2]}, [3]float32{9, 6.6, 0.7}, a, shade(stoneDark, 0.9))
+			// The north gate (i == 8) is the way to the sky-bridge level; the
+			// other three keep a wall beyond them so they do not read as flat
+			// holes into the sky.
+			if i != 8 {
+				beyond := add(pos, [3]float32{dir[0] * 5, 0, dir[2] * 5})
+				gates.box([3]float32{beyond[0], 3.4, beyond[2]}, [3]float32{9, 6.6, 0.7}, a, shade(stoneDark, 0.9))
+			}
 			continue
 		}
 
@@ -139,9 +142,11 @@ func Plaza() *Scene {
 		lamps.cone(lx, 3.55, lz, 0.42, 0.35, 4, iron)
 	}
 
+	levelParts, platforms := plazaLevel(center[0], center[2])
+
 	return &Scene{
 		Name: "plaza",
-		Parts: []Part{
+		Parts: append([]Part{
 			sky.mesh([4]float32{1, 1, 1, 1}, 0, true),
 			ground.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			walls.mesh([4]float32{1, 1, 1, 1}, 0, false),
@@ -150,12 +155,13 @@ func Plaza() *Scene {
 			towers.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			fountain.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			lamps.mesh([4]float32{1, 1, 1, 1}, 0.85, false),
-		},
-		SunDir:   [3]float32{0.35, 0.70, 0.60},
-		SunColor: [3]float32{1.00, 0.95, 0.84},
-		Ambient:  [3]float32{0.34, 0.37, 0.44},
-		FogColor: horizon,
-		FogNear:  45,
-		FogFar:   125,
+		}, levelParts...),
+		Platforms: platforms,
+		SunDir:    [3]float32{0.35, 0.70, 0.60},
+		SunColor:  [3]float32{1.00, 0.95, 0.84},
+		Ambient:   [3]float32{0.34, 0.37, 0.44},
+		FogColor:  horizon,
+		FogNear:   45,
+		FogFar:    125,
 	}
 }

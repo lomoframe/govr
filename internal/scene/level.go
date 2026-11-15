@@ -1,0 +1,144 @@
+package scene
+
+import "math"
+
+// The north gate opens onto a broken stone bridge and a chain of floating
+// slabs over the void. The player jumps the gaps with the controller's A
+// button and the last slab hosts the fireworks show.
+
+const (
+	// GateZ is the world Z of the north gate (plaza centre -8, radius 14).
+	GateZ = -22.0
+
+	// BridgeStartZ / BridgeEndZ are the stone walkway just outside the gate.
+	BridgeStartZ = -21.0
+	BridgeEndZ   = -33.6
+
+	// RespawnZ is where a player who misses a jump is put back on the bridge.
+	RespawnZ = -23.4
+
+	// GoalX / GoalZ / GoalTop describe the fireworks platform.
+	GoalX    = 0.0
+	GoalZ    = -59.2
+	GoalTop  = 2.1
+	GoalHalf = 2.6
+)
+
+func plazaLevel(cx, cz float32) ([]Part, []Platform) {
+	stone := [3]float32{0.80, 0.77, 0.70}
+	stoneLight := [3]float32{0.86, 0.83, 0.76}
+	stoneDark := [3]float32{0.52, 0.49, 0.45}
+	gold := [3]float32{0.82, 0.64, 0.28}
+	iron := [3]float32{0.14, 0.14, 0.16}
+	flame := [3]float32{1.0, 0.72, 0.28}
+
+	var rock, stoneTrim, goldTrim, glow builder
+	var platforms []Platform
+
+	// --- approach bridge ----------------------------------------------------
+	const halfWidth float32 = 1.2
+	bridgeLen := float32(BridgeStartZ - BridgeEndZ)
+	bridgeMid := float32(BridgeStartZ+BridgeEndZ) / 2
+	rock.box([3]float32{cx, -0.35, bridgeMid}, [3]float32{halfWidth * 2, 0.7, bridgeLen}, 0, stoneDark)
+
+	// Paving on top so the bridge matches the plaza floor.
+	const tile = 1.0
+	for i, z := 0, float32(BridgeEndZ+0.5); z < BridgeStartZ; i, z = i+1, z+tile {
+		tint := shade(stone, 0.94+0.1*float32(i%2))
+		stoneTrim.quad(
+			[3]float32{cx - halfWidth + 0.1, 0.005, z - tile/2 + 0.04},
+			[3]float32{cx - halfWidth + 0.1, 0.005, z + tile/2 - 0.04},
+			[3]float32{cx + halfWidth - 0.1, 0.005, z + tile/2 - 0.04},
+			[3]float32{cx + halfWidth - 0.1, 0.005, z - tile/2 + 0.04},
+			tint,
+		)
+	}
+	for _, side := range []float32{-1, 1} {
+		stoneTrim.box(
+			[3]float32{cx + side*(halfWidth-0.06), 0.16, bridgeMid},
+			[3]float32{0.14, 0.32, bridgeLen}, 0, stoneLight)
+	}
+
+	platforms = append(platforms, Platform{
+		Center: [2]float32{cx, bridgeMid},
+		Half:   [2]float32{halfWidth, bridgeLen / 2},
+		Top:    0,
+	})
+
+	// --- floating slabs -----------------------------------------------------
+	type slab struct {
+		x, z, top, half float32
+	}
+	slabs := []slab{
+		{cx + 0.0, cz - 28.6, 0.00, 1.40},
+		{cx - 2.0, cz - 32.4, 0.45, 1.25},
+		{cx + 0.8, cz - 36.2, 0.95, 1.20},
+		{cx + 3.2, cz - 39.8, 0.55, 1.15},
+		{cx + 0.4, cz - 43.4, 1.15, 1.20},
+		{cx - 2.2, cz - 46.8, 1.75, 1.25},
+	}
+	for _, s := range slabs {
+		// Slab body, a slightly overhanging cap and a rocky underside.
+		rock.box([3]float32{s.x, s.top - 0.3, s.z},
+			[3]float32{s.half * 2, 0.6, s.half * 2}, 0, stone)
+		stoneTrim.box([3]float32{s.x, s.top + 0.02, s.z},
+			[3]float32{s.half*2 - 0.12, 0.08, s.half*2 - 0.12}, 0, stoneLight)
+		rock.box([3]float32{s.x, s.top - 0.85, s.z},
+			[3]float32{s.half * 1.1, 0.55, s.half * 1.1}, 0, stoneDark)
+		rock.cone(s.x, s.top-2.4, s.z, s.half*0.55, 1.55, 6, stoneDark)
+
+		// Gold rim on the walking surface; it reads as a border from a distance.
+		for _, side := range []float32{-1, 1} {
+			goldTrim.box([3]float32{s.x + side*(s.half-0.05), s.top + 0.05, s.z},
+				[3]float32{0.1, 0.08, s.half * 2}, 0, gold)
+			goldTrim.box([3]float32{s.x, s.top + 0.05, s.z + side*(s.half-0.05)},
+				[3]float32{s.half * 2, 0.08, 0.1}, 0, gold)
+		}
+		glow.sphere(s.x, s.top-1.05, s.z, 0.13, 3, 6, false,
+			func(float32) [3]float32 { return gold })
+
+		platforms = append(platforms, Platform{
+			Center: [2]float32{s.x, s.z},
+			Half:   [2]float32{s.half, s.half},
+			Top:    s.top,
+		})
+	}
+
+	// --- goal platform ------------------------------------------------------
+	goalZ := float32(GoalZ)
+	stoneTrim.cylinder([3]float32{GoalX, GoalTop - 0.35, goalZ}, 2.85, 0.7, 20, stoneLight)
+	rock.cylinder([3]float32{GoalX, GoalTop - 1.2, goalZ}, 1.9, 1.0, 16, stoneDark)
+	rock.cone(GoalX, GoalTop-3.6, goalZ, 1.5, 2.1, 8, stoneDark)
+	goldTrim.cylinder([3]float32{GoalX, GoalTop + 0.01, goalZ}, 2.92, 0.1, 20, gold)
+	// Cylinder caps face down in this builder, so the walking surface needs an
+	// explicit upward disc.
+	goldTrim.disc(GoalX, GoalTop+0.02, goalZ, 2.85, 20, gold)
+
+	// Four braziers and a central beacon: landing here starts the show.
+	for _, deg := range []float64{45, 135, 225, 315} {
+		a := deg * math.Pi / 180
+		fx := GoalX + float32(math.Cos(a))*2.1
+		fz := goalZ + float32(math.Sin(a))*2.1
+		stoneTrim.cylinder([3]float32{fx, GoalTop + 0.6, fz}, 0.14, 1.2, 6, iron)
+		glow.cone(fx, GoalTop+1.2, fz, 0.3, 0.55, 6, flame)
+	}
+	stoneTrim.cylinder([3]float32{GoalX, GoalTop + 0.6, goalZ}, 0.5, 1.2, 12, stone)
+	goldTrim.sphere(GoalX, GoalTop+1.55, goalZ, 0.32, 4, 8, false,
+		func(float32) [3]float32 { return gold })
+	glow.sphere(GoalX, GoalTop+1.55, goalZ, 0.42, 4, 8, false,
+		func(float32) [3]float32 { return flame })
+
+	platforms = append(platforms, Platform{
+		Center: [2]float32{GoalX, goalZ},
+		Half:   [2]float32{GoalHalf, GoalHalf},
+		Top:    GoalTop,
+		Goal:   true,
+	})
+
+	return []Part{
+		rock.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		stoneTrim.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		goldTrim.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		glow.mesh([4]float32{1, 1, 1, 1}, 1.1, false),
+	}, platforms
+}

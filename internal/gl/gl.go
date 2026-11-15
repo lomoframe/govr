@@ -44,6 +44,11 @@ const (
 	TextureWrapS     = uint32(C.GL_TEXTURE_WRAP_S)
 	TextureWrapT     = uint32(C.GL_TEXTURE_WRAP_T)
 
+	// Blend state and the dynamic-draw hint are passed straight through to GL.
+	Blend       = uint32(0x0BE2) // GL_BLEND
+	One         = uint32(0x0001) // GL_ONE
+	DynamicDraw = uint32(0x88E8) // GL_DYNAMIC_DRAW
+
 	Framebuffer      = uint32(C.GL_FRAMEBUFFER)
 	Renderbuffer     = uint32(C.GL_RENDERBUFFER)
 	ColorAttachment0 = uint32(C.GL_COLOR_ATTACHMENT0)

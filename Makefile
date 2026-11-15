@@ -15,7 +15,7 @@ vr: build
 	./$(BIN)
 
 shot: build
-	./$(BIN) -desktop -width 1600 -height 900 -screenshot docs/overview.png -frames 40
+	./$(BIN) -desktop -orbit -width 1600 -height 900 -screenshot docs/overview.png -frames 40
 
 test:
 	go test ./...

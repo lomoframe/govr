@@ -23,16 +23,27 @@ type Part struct {
 	Unlit bool
 }
 
+// Platform is a walkable axis-aligned slab top: the player stands on Top when
+// their horizontal position falls inside the rectangle. Goal marks the end of
+// the sky-bridge level.
+type Platform struct {
+	Center [2]float32
+	Half   [2]float32
+	Top    float32
+	Goal   bool
+}
+
 // Scene is a set of parts plus the lighting and sky settings they expect.
 type Scene struct {
-	Parts    []Part
-	Name     string
-	SunDir   [3]float32
-	SunColor [3]float32
-	Ambient  [3]float32
-	FogColor [3]float32
-	FogNear  float32
-	FogFar   float32
+	Parts     []Part
+	Platforms []Platform
+	Name      string
+	SunDir    [3]float32
+	SunColor  [3]float32
+	Ambient   [3]float32
+	FogColor  [3]float32
+	FogNear   float32
+	FogFar    float32
 }
 
 type builder struct {
