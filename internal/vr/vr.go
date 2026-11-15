@@ -113,6 +113,20 @@ func ControllerAim(device int) (mgl32.Mat4, bool) {
 	return mgl32.Mat4(m), true
 }
 
+// ControllerAxes returns the raw rAxis x/y pairs (up to 5) for a device.
+func ControllerAxes(device uint32) ([5][2]float32, bool) {
+	var out [10]float32
+	if C.govr_vr_controller_axes(C.uint(device), (*C.float)(unsafe.Pointer(&out[0])), 5) != 1 {
+		return [5][2]float32{}, false
+	}
+	var axes [5][2]float32
+	for i := range axes {
+		axes[i][0] = out[i*2]
+		axes[i][1] = out[i*2+1]
+	}
+	return axes, true
+}
+
 // Controller resolves a hand role to a device and reads its current state.
 func Controller(hand int) (uint32, ControllerState, bool) {
 	var dev C.uint

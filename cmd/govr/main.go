@@ -72,6 +72,9 @@ type app struct {
 	aimDist      float32
 	vrDebug      bool
 	lastDebug    float64
+	dbgStick     [2]float32
+	dbgMove      mgl32.Vec3
+	dbgYawStart  float32
 	heightM      float32
 }
 
@@ -458,7 +461,33 @@ func (a *app) debugControllers() {
 		_, poseOK := vr.Pose(int(dev))
 		log.Printf("dbg hand=%d dev=%d pose=%v raw=0x%x axis=(%.2f,%.2f) trigAxis=%.2f trigger=%v grip=%v",
 			hand, dev, poseOK, st.Raw, st.AxisX, st.AxisY, st.TriggerAxis, st.Trigger, st.Grip)
+		if axes, ok := vr.ControllerAxes(uint32(dev)); ok {
+			if anyAxis(axes) {
+				log.Printf("dbg hand=%d axes a0=(%.2f,%.2f) a1=(%.2f,%.2f) a2=(%.2f,%.2f) a3=(%.2f,%.2f) a4=(%.2f,%.2f)",
+					hand, axes[0][0], axes[0][1], axes[1][0], axes[1][1], axes[2][0], axes[2][1],
+					axes[3][0], axes[3][1], axes[4][0], axes[4][1])
+			}
+		}
 	}
+	headYaw := float32(0)
+	if head, ok := vr.Pose(0); ok {
+		headYaw = float32(math.Atan2(float64(head[8]), float64(head[10])))
+	}
+	log.Printf("dbg rig yaw=%.1f° headYaw=%.1f° facing=%.1f° pos=(%.2f,%.2f) stick=(%.2f,%.2f) move=(%.3f,%.3f)",
+		a.rigYaw*180/math.Pi, headYaw*180/math.Pi, a.facingYaw()*180/math.Pi, a.rigPos[0], a.rigPos[2],
+		a.dbgStick[0], a.dbgStick[1], a.dbgMove[0], a.dbgMove[2])
+}
+
+// facingYaw is where the player actually looks: the rig yaw plus the tracked
+// head yaw. Locomotion uses it so "stick forward" always means "where my head
+// points" instead of the standing-space axis the rig happens to sit on.
+func (a *app) facingYaw() float32 {
+	if a.vrActive {
+		if head, ok := vr.Pose(0); ok {
+			return a.rigYaw + float32(math.Atan2(float64(head[8]), float64(head[10])))
+		}
+	}
+	return a.rigYaw
 }
 
 func (a *app) updateFromController(dt float32) {
@@ -467,10 +496,15 @@ func (a *app) updateFromController(dt float32) {
 	if _, st, ok := vr.Controller(vr.LeftHand); ok {
 		jumpPressed = jumpPressed || st.A
 		if st.AxisX != 0 || st.AxisY != 0 {
-			forward := mgl32.Vec3{-float32(math.Sin(float64(a.rigYaw))), 0, -float32(math.Cos(float64(a.rigYaw)))}
-			right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
+			yaw := a.facingYaw()
+			forward := mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
+			right := mgl32.Vec3{float32(math.Cos(float64(yaw))), 0, -float32(math.Sin(float64(yaw)))}
 			move := forward.Mul(st.AxisY * dt * walkSpeed).Add(right.Mul(st.AxisX * dt * walkSpeed))
+			a.dbgStick = [2]float32{st.AxisX, st.AxisY}
+			a.dbgMove = move
 			a.moveRig(move)
+		} else {
+			a.dbgMove = mgl32.Vec3{}
 		}
 	}
 	if _, st, ok := vr.Controller(vr.RightHand); ok {
@@ -932,4 +966,14 @@ func absf(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+// anyAxis reports whether any raw axis pair is off centre.
+func anyAxis(axes [5][2]float32) bool {
+	for _, a := range axes {
+		if absf(a[0]) > 0.01 || absf(a[1]) > 0.01 {
+			return true
+		}
+	}
+	return false
 }

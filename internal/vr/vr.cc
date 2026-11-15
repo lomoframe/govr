@@ -245,10 +245,30 @@ int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, 
 
     *axis_x = state.rAxis[0].x;
     *axis_y = state.rAxis[0].y;
-    // Legacy axes: index 1 is the trigger on wand-style controllers.
-    *trigger_axis = state.rAxis[1].x;
+    // The trigger sits on rAxis[1] for wand-style controllers but on rAxis[2]
+    // for the streamed Deckard pads used here, where rAxis[1] stays zero.
+    *trigger_axis = state.rAxis[1].x > state.rAxis[2].x ? state.rAxis[1].x : state.rAxis[2].x;
     *raw_buttons = state.ulButtonPressed;
     *buttons = bits;
+    return 1;
+}
+
+int govr_vr_controller_axes(unsigned int device, float *out2, int count) {
+    if (g_sys == nullptr || device >= vr::k_unMaxTrackedDeviceCount || out2 == nullptr) {
+        return 0;
+    }
+    vr::VRControllerState_t state;
+    memset(&state, 0, sizeof(state));
+    if (!g_sys->GetControllerState(static_cast<vr::TrackedDeviceIndex_t>(device), &state, sizeof(state))) {
+        return 0;
+    }
+    if (count > 5) {
+        count = 5;
+    }
+    for (int i = 0; i < count; ++i) {
+        out2[i * 2 + 0] = state.rAxis[i].x;
+        out2[i * 2 + 1] = state.rAxis[i].y;
+    }
     return 1;
 }
 

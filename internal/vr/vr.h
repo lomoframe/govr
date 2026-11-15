@@ -43,6 +43,9 @@ int govr_vr_controller(int hand, unsigned int *device);
 int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, float *trigger_axis,
                              unsigned long long *raw_buttons, unsigned int *buttons);
 
+/* Copies count raw rAxis x/y pairs into out2 (2 floats per axis, up to 5). */
+int govr_vr_controller_axes(unsigned int device, float *out2, int count);
+
 #ifdef __cplusplus
 }
 #endif
