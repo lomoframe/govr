@@ -382,7 +382,7 @@ func (a *app) handleInput() {
 		a.cam.Target = a.cam.Target.Add(rightDir.Mul(-dx * scale)).Add(upDir.Mul(dy * scale))
 	case !orbit && left && !a.vrActive:
 		// First-person look: yaw turns the rig, pitch only tilts the window view.
-		a.rigYaw -= dx * 0.005
+		a.rigYaw = wrapAngle(a.rigYaw - dx*0.005)
 		a.viewPitch = clamp(a.viewPitch-dy*0.005, -1.3, 1.3)
 	}
 
@@ -510,7 +510,7 @@ func (a *app) updateFromController(dt float32) {
 	if _, st, ok := vr.Controller(vr.RightHand); ok {
 		jumpPressed = jumpPressed || st.A
 		if st.AxisX != 0 {
-			a.rigYaw -= st.AxisX * dt * turnSpeed
+			a.rigYaw = wrapAngle(a.rigYaw - st.AxisX*dt*turnSpeed)
 		}
 		if st.TriggerAxis > 0.3 || st.Trigger {
 			// Aim while held, move on release.
@@ -966,6 +966,12 @@ func absf(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+// wrapAngle folds an angle into (-π, π] so the accumulated rig yaw stays
+// readable in logs and never drifts into large values.
+func wrapAngle(a float32) float32 {
+	return float32(math.Atan2(math.Sin(float64(a)), math.Cos(float64(a))))
 }
 
 // anyAxis reports whether any raw axis pair is off centre.
