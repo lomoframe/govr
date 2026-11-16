@@ -15,6 +15,10 @@ type Critter struct {
 	Head Part
 	// Pivot is where the head hinges, in the body's local space.
 	Pivot [3]float32
+	// WingL and WingR are optional: flying critters flap them about WingPivot,
+	// which sits on the body axis so both wings rotate around it.
+	WingL, WingR Part
+	WingPivot    [3]float32
 }
 
 // SheepMesh builds a sheep about 1.35 m long and 1.15 m tall.
@@ -147,5 +151,92 @@ func RabbitMesh() Critter {
 		Body:  body.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		Head:  head.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		Pivot: [3]float32{px, py, pz},
+	}
+}
+
+// ButterflyMesh builds a butterfly about 0.55 m across: a slim body, two
+// antennae and a pair of four-lobed wings that flap around the body axis.
+func ButterflyMesh() Critter {
+	var body, head, left, right builder
+	chitin := [3]float32{0.22, 0.18, 0.16}
+	wingMain := [3]float32{0.92, 0.52, 0.22}
+	wingTip := [3]float32{0.86, 0.34, 0.30}
+
+	body.box([3]float32{0, 0, 0}, [3]float32{0.055, 0.05, 0.26}, 0, chitin)
+	head.sphere(0, 0.01, -0.15, 0.045, 2, 5, false, func(float32) [3]float32 { return chitin })
+	for _, side := range []float32{-1, 1} {
+		head.box([3]float32{side * 0.04, 0.07, -0.19}, [3]float32{0.015, 0.09, 0.015}, 0, chitin)
+	}
+
+	// Wings lie flat in the XZ plane so a roll about Z lifts them.
+	for _, side := range []float32{-1, 1} {
+		w := &left
+		if side < 0 {
+			w = &right
+		}
+		// Fore wing: long, swept back a little.
+		tentQuad(w,
+			[3]float32{side * 0.02, 0, -0.06},
+			[3]float32{side * 0.30, 0, -0.14},
+			[3]float32{side * 0.30, 0, 0.02},
+			[3]float32{side * 0.03, 0, 0.05}, wingMain)
+		// Hind wing: shorter lobe behind it.
+		tentQuad(w,
+			[3]float32{side * 0.03, 0, 0.04},
+			[3]float32{side * 0.24, 0, 0.06},
+			[3]float32{side * 0.20, 0, 0.20},
+			[3]float32{side * 0.03, 0, 0.14}, wingTip)
+	}
+
+	return Critter{
+		Name:      "butterfly",
+		Body:      body.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		Head:      head.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		Pivot:     [3]float32{0, 0.01, -0.15},
+		WingL:     left.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		WingR:     right.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		WingPivot: [3]float32{0, 0, 0.02},
+	}
+}
+
+// DragonflyMesh builds a dragonfly about 0.9 m long with two pairs of long
+// wings: the shape is thin and angular so it reads even at a distance.
+func DragonflyMesh() Critter {
+	var body, head, left, right builder
+	shell := [3]float32{0.24, 0.52, 0.56}
+	eye := [3]float32{0.16, 0.22, 0.20}
+	wing := [3]float32{0.90, 0.94, 0.96}
+
+	body.box([3]float32{0, 0, -0.12}, [3]float32{0.07, 0.07, 0.36}, 0, shell)
+	body.box([3]float32{0, 0, 0.24}, [3]float32{0.045, 0.045, 0.42}, 0, shade(shell, 0.85))
+	head.sphere(0, 0.01, -0.32, 0.07, 3, 6, false, func(float32) [3]float32 { return eye })
+	head.sphere(0, 0.02, -0.30, 0.05, 2, 5, false, func(float32) [3]float32 { return shade(eye, 1.3) })
+
+	for _, side := range []float32{-1, 1} {
+		w := &left
+		if side < 0 {
+			w = &right
+		}
+		// Fore and hind wings, both long and narrow.
+		tentQuad(w,
+			[3]float32{side * 0.02, 0.01, -0.16},
+			[3]float32{side * 0.44, 0.01, -0.20},
+			[3]float32{side * 0.44, 0.01, -0.08},
+			[3]float32{side * 0.02, 0.01, -0.06}, wing)
+		tentQuad(w,
+			[3]float32{side * 0.02, 0.01, 0.02},
+			[3]float32{side * 0.40, 0.01, 0.00},
+			[3]float32{side * 0.40, 0.01, 0.10},
+			[3]float32{side * 0.02, 0.01, 0.10}, shade(wing, 0.95))
+	}
+
+	return Critter{
+		Name:      "dragonfly",
+		Body:      body.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		Head:      head.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		Pivot:     [3]float32{0, 0.01, -0.32},
+		WingL:     left.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		WingR:     right.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		WingPivot: [3]float32{0, 0.01, -0.06},
 	}
 }

@@ -488,16 +488,19 @@ const (
 // driving it: WASD walks, Space hops, the mouse looks around.
 // animal is one critter grazing or wandering the meadow.
 type animal struct {
-	mesh    int
-	pos     mgl32.Vec3
-	yaw     float32
-	speed   float32
-	hop     bool    // rabbits bound instead of walking
-	head    float32 // nose-down pitch, 0 level and ~0.85 grazing
-	grazing bool
-	timer   float32
-	target  mgl32.Vec3
-	phase   float32
+	mesh     int
+	pos      mgl32.Vec3
+	yaw      float32
+	speed    float32
+	hop      bool    // rabbits bound instead of walking
+	fly      bool    // butterflies and dragonflies hover instead of walking
+	flap     float32 // wing roll for flyers
+	flapRate float32
+	head     float32 // nose-down pitch, 0 level and ~0.85 grazing
+	grazing  bool
+	timer    float32
+	target   mgl32.Vec3
+	phase    float32
 }
 
 // spawnAnimals uploads the animal meshes and scatters the herd over the meadow.
@@ -543,6 +546,96 @@ func (a *app) spawnAnimals() {
 	scatter(sheep, 16, 5, 0.55, false)
 	scatter(squirrel, 10, 3, 1.6, false)
 	scatter(rabbit, 8, 2, 1.15, true)
+
+	// Shore life: butterflies drift slowly, dragonflies dart.
+	butterfly, err := a.renderer.AddCritter(scene.ButterflyMesh())
+	if err != nil {
+		log.Printf("butterfly mesh: %v", err)
+		return
+	}
+	dragonfly, err := a.renderer.AddCritter(scene.DragonflyMesh())
+	if err != nil {
+		log.Printf("dragonfly mesh: %v", err)
+		return
+	}
+	a.spawnFlyers(butterfly, 12, 0.9, 9.0)
+	a.spawnFlyers(dragonfly, 8, 2.4, 20.0)
+}
+
+// spawnFlyers scatters hovering critters around the lake shore.
+func (a *app) spawnFlyers(mesh, count int, speed, flapRate float32) {
+	lx, lz := scene.LakeCentre()
+	for placed, tries := 0, 0; placed < count && tries < count*40; tries++ {
+		ang := a.rng.Float32() * 2 * math.Pi
+		dist := 6 + a.rng.Float32()*36
+		x := lx + sinf(ang)*dist
+		z := lz + cosf(ang)*dist
+		top, ok := scene.ValleyTop(x, z)
+		if !ok {
+			continue
+		}
+		an := animal{
+			mesh:     mesh,
+			pos:      mgl32.Vec3{x, top + 0.6 + a.rng.Float32()*1.8, z},
+			yaw:      a.rng.Float32() * 2 * math.Pi,
+			speed:    speed,
+			fly:      true,
+			flapRate: flapRate * (0.85 + 0.3*a.rng.Float32()),
+			timer:    1 + a.rng.Float32()*3,
+		}
+		a.hoverTarget(&an)
+		a.animals = append(a.animals, an)
+		placed++
+	}
+}
+
+// hoverTarget picks the next spot for a flyer, keeping it over the lake shore.
+func (a *app) hoverTarget(an *animal) {
+	lx, lz := scene.LakeCentre()
+	for tries := 0; tries < 12; tries++ {
+		ang := a.rng.Float32() * 2 * math.Pi
+		dist := 4 + a.rng.Float32()*40
+		x := lx + sinf(ang)*dist
+		z := lz + cosf(ang)*dist
+		top, ok := scene.ValleyTop(x, z)
+		if !ok {
+			continue
+		}
+		an.target = mgl32.Vec3{x, top + 0.5 + a.rng.Float32()*2.0, z}
+		an.timer = 2 + a.rng.Float32()*4
+		return
+	}
+	an.timer = 2
+}
+
+// moveFlyer drifts a butterfly or dragonfly toward its target, flapping as it
+// goes. They ignore the ground: the height comes from the target and a floor
+// keeps them off the grass.
+func (a *app) moveFlyer(an *animal, dt float32) {
+	an.phase += dt
+	an.flap = 0.15 + 0.55*absf(sinf(an.phase*an.flapRate))
+
+	dx := an.target[0] - an.pos[0]
+	dy := an.target[1] - an.pos[1]
+	dz := an.target[2] - an.pos[2]
+	d := float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
+	an.timer -= dt
+	if d < 0.4 || an.timer <= 0 {
+		a.hoverTarget(an)
+		return
+	}
+	wantYaw := float32(math.Atan2(float64(-dx), float64(-dz)))
+	an.yaw = wrapAngle(an.yaw + wrapAngle(wantYaw-an.yaw)*minf(1, 5*dt))
+	step := an.speed * dt
+	if step > d {
+		step = d
+	}
+	an.pos[0] += dx / d * step
+	an.pos[1] += dy / d * step
+	an.pos[2] += dz / d * step
+	if top, ok := scene.ValleyTop(an.pos[0], an.pos[2]); ok && an.pos[1] < top+0.4 {
+		an.pos[1] = top + 0.4
+	}
 }
 
 // updateAnimals walks the herd: graze for a few seconds, amble to a nearby patch
@@ -551,6 +644,10 @@ func (a *app) updateAnimals(dt float32) {
 	const grazePitch float32 = 0.85
 	for i := range a.animals {
 		an := &a.animals[i]
+		if an.fly {
+			a.moveFlyer(an, dt)
+			continue
+		}
 		want := float32(0)
 		if an.grazing {
 			want = grazePitch
@@ -620,6 +717,7 @@ func (a *app) pushAnimals() {
 			Pos:  mgl32.Vec3{an.pos[0], y, an.pos[2]},
 			Yaw:  an.yaw,
 			Head: an.head,
+			Flap: an.flap,
 		})
 	}
 	a.renderer.SetCritters(draws)

@@ -270,6 +270,10 @@ func markerRing() scene.Part {
 type critterMesh struct {
 	body, head staticPart
 	pivot      mgl32.Vec3
+	// Optional wing pair: both wings hinge on the body axis and flap about Z.
+	wingL, wingR staticPart
+	wingPivot    mgl32.Vec3
+	hasWings     bool
 }
 
 // CritterDraw places one animal in the world for a frame. Head is a pitch in
@@ -279,6 +283,9 @@ type CritterDraw struct {
 	Pos  mgl32.Vec3
 	Yaw  float32
 	Head float32
+	// Flap is the wing roll in radians for flying critters; 0 leaves the wings
+	// level. Left and right wings rotate in opposite directions.
+	Flap float32
 }
 
 // AddCritter uploads an animal mesh and returns its handle.
@@ -291,11 +298,25 @@ func (r *Renderer) AddCritter(c scene.Critter) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	r.critters = append(r.critters, critterMesh{
+	mesh := critterMesh{
 		body:  body,
 		head:  head,
 		pivot: mgl32.Vec3{c.Pivot[0], c.Pivot[1], c.Pivot[2]},
-	})
+	}
+	if len(c.WingL.Vertices) > 0 && len(c.WingR.Vertices) > 0 {
+		wingL, err := uploadStatic(c.WingL)
+		if err != nil {
+			return 0, err
+		}
+		wingR, err := uploadStatic(c.WingR)
+		if err != nil {
+			return 0, err
+		}
+		mesh.wingL, mesh.wingR = wingL, wingR
+		mesh.wingPivot = mgl32.Vec3{c.WingPivot[0], c.WingPivot[1], c.WingPivot[2]}
+		mesh.hasWings = true
+	}
+	r.critters = append(r.critters, mesh)
 	return len(r.critters) - 1, nil
 }
 
@@ -339,6 +360,21 @@ func (r *Renderer) drawCritters(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 		}
 		gl.BindVAO(m.head.vao)
 		gl.DrawElements(gl.Triangles, m.head.count, gl.UnsignedInt)
+
+		if m.hasWings {
+			flap := d.Flap
+			for _, w := range []struct {
+				part staticPart
+				sign float32
+			}{{m.wingL, 1}, {m.wingR, -1}} {
+				wing := model.Mul4(mgl32.Translate3D(m.wingPivot[0], m.wingPivot[1], m.wingPivot[2])).
+					Mul4(mgl32.HomogRotate3DZ(w.sign * flap)).
+					Mul4(mgl32.Translate3D(-m.wingPivot[0], -m.wingPivot[1], -m.wingPivot[2]))
+				r.staticProg.Mat4(r.staticLoc.model, wing)
+				gl.BindVAO(w.part.vao)
+				gl.DrawElements(gl.Triangles, w.part.count, gl.UnsignedInt)
+			}
+		}
 	}
 
 	r.staticProg.Mat4(r.staticLoc.model, mgl32.Ident4())

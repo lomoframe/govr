@@ -57,3 +57,36 @@ func TestSquirrelHasATail(t *testing.T) {
 		t.Fatalf("tail tops out at %.2f m, too low to read", maxY)
 	}
 }
+
+// TestFlyersHaveWings keeps the shore insects flyable: both need a wing pair
+// wide enough to read, and a body of their own.
+func TestFlyersHaveWings(t *testing.T) {
+	for _, c := range []Critter{ButterflyMesh(), DragonflyMesh()} {
+		if len(c.Body.Vertices) == 0 || len(c.Head.Vertices) == 0 {
+			t.Fatalf("%s: body or head missing", c.Name)
+		}
+		if len(c.WingL.Vertices) == 0 || len(c.WingR.Vertices) == 0 {
+			t.Fatalf("%s: wings missing", c.Name)
+		}
+		extent := func(p Part) float32 {
+			minX, maxX := p.Vertices[0].Pos[0], p.Vertices[0].Pos[0]
+			for _, v := range p.Vertices {
+				if v.Pos[0] < minX {
+					minX = v.Pos[0]
+				}
+				if v.Pos[0] > maxX {
+					maxX = v.Pos[0]
+				}
+			}
+			return maxX - minX
+		}
+		span := extent(c.WingL) + extent(c.WingR)
+		if span < 0.4 {
+			t.Fatalf("%s: wingspan is only %.2f m", c.Name, span)
+		}
+		// The wings must hinge on the body axis, so the pivot sits near x=0.
+		if c.WingPivot[0] < -0.05 || c.WingPivot[0] > 0.05 {
+			t.Fatalf("%s: wing pivot %v is off the body axis", c.Name, c.WingPivot)
+		}
+	}
+}
