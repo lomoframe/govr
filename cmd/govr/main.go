@@ -19,9 +19,9 @@ import (
 	"github.com/go-gl/glfw/v3.3/glfw"
 	"github.com/go-gl/mathgl/mgl32"
 
+	"govr/internal/audio"
 	"govr/internal/gfx"
 	"govr/internal/gl"
-	"govr/internal/model"
 	"govr/internal/scene"
 	"govr/internal/vr"
 )
@@ -29,7 +29,6 @@ import (
 type app struct {
 	win      *glfw.Window
 	renderer *gfx.Renderer
-	model    *model.Model
 
 	cam       gfx.OrbitCamera
 	scroll    float64
@@ -45,14 +44,8 @@ type app struct {
 	eyeDone  bool
 	eyes     [2]*gl.RenderTarget
 
-	anim      *model.Animation
-	animTime  float32
-	animSpeed float32
-	paused    bool
-	palette   []mgl32.Mat4
-	lastTime  float64
-	pauseDown bool
-	dt        float32
+	lastTime float64
+	dt       float32
 
 	// The model is fixed in the world; locomotion moves the player rig.
 	rigPos       mgl32.Vec3
@@ -79,9 +72,15 @@ type app struct {
 	glideVel     mgl32.Vec3
 	glideHeld    bool
 	glideOn      bool
+	course       int
 	rings        []scene.Ring
 	ringsHit     int
 	prevZ        float32
+	lastBoom     int
+	windGain     float32
+	windPitch    float32
+	showGoal     scene.Platform
+	showUntil    float64
 	dashHeld     bool
 	teleportHeld bool
 	markerPos    mgl32.Vec3
@@ -93,24 +92,19 @@ type app struct {
 	dbgStick     [2]float32
 	dbgMove      mgl32.Vec3
 	dbgYawStart  float32
-	heightM      float32
 }
 
 func main() {
 	runtime.LockOSThread()
 
-	modelPath := flag.String("model", "assets/RiggedFigure.glb", "glTF/GLB model to display")
 	desktop := flag.Bool("desktop", false, "skip VR and open the desktop preview only")
 	width := flag.Int("width", 1280, "window width")
 	height := flag.Int("height", 800, "window height")
 	shotPath := flag.String("screenshot", "", "render a few frames, write this PNG, then exit")
 	eyeShot := flag.String("eye-shot", "", "write the first rendered eye textures to <prefix>-eye0.png/-eye1.png")
 	shotFrames := flag.Int("frames", 40, "frames to render before -screenshot")
-	heightM := flag.Float64("model-height", 1.75, "displayed model height in metres")
 	sceneName := flag.String("scene", "plaza", "backdrop scene: plaza or void")
 	startLevel := flag.Int("level", 1, "start on this course (1-6), skipping the earlier ones")
-	playAnim := flag.Bool("anim", true, "play the model's animation clip")
-	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
 	msaa := flag.Int("msaa", 4, "per-eye MSAA samples (0 disables multisampling)")
 	vrDebug := flag.Bool("vr-debug", false, "log controller input and teleport aiming once per second")
@@ -130,7 +124,7 @@ func main() {
 	glfw.WindowHint(glfw.Resizable, glfw.True)
 	glfw.WindowHint(glfw.Samples, 4)
 
-	win, err := glfw.CreateWindow(*width, *height, "govr — human model in SteamVR", nil, nil)
+	win, err := glfw.CreateWindow(*width, *height, "govr — sky courses in SteamVR", nil, nil)
 	if err != nil {
 		log.Fatalf("create window: %v", err)
 	}
@@ -141,17 +135,6 @@ func main() {
 		log.Fatalf("gl.Init: %v", err)
 	}
 	log.Printf("GL: %s", gl.Version())
-
-	m, err := model.Load(*modelPath)
-	if err != nil {
-		log.Fatalf("load model: %v", err)
-	}
-	verts := 0
-	for _, p := range m.Primitives {
-		verts += len(p.Vertices)
-	}
-	log.Printf("model %s: %d primitive(s), %d verts, %.2fm tall, texture=%v",
-		*modelPath, len(m.Primitives), verts, m.Height(), m.Texture != nil)
 
 	var backdrop *scene.Scene
 	var platforms []scene.Platform
@@ -171,7 +154,7 @@ func main() {
 		rings = backdrop.Rings
 	}
 
-	renderer, err := gfx.New(m, m.Texture, backdrop)
+	renderer, err := gfx.New(backdrop)
 	if err != nil {
 		log.Fatalf("renderer: %v", err)
 	}
@@ -186,9 +169,9 @@ func main() {
 	}
 
 	a := &app{
+		course:     *startLevel,
 		win:        win,
 		renderer:   renderer,
-		model:      m,
 		cam:        cam,
 		hasScene:   backdrop != nil,
 		vrDebug:    *vrDebug,
@@ -198,8 +181,6 @@ func main() {
 		platforms:  platforms,
 		rings:      rings,
 		fireworks:  fireworks,
-		heightM:    float32(*heightM),
-		animSpeed:  float32(*animSpeed),
 		respawnPos: mgl32.Vec3{0, 0, scene.RespawnZ},
 		lastTime:   glfw.GetTime(),
 	}
@@ -221,12 +202,6 @@ func main() {
 		log.Printf("starting on level %d: %s", *startLevel, spawn.name)
 	}
 
-	if *playAnim && len(m.Animations) > 0 {
-		a.anim = &m.Animations[0]
-		log.Printf("animation %q: %.2fs, %d nodes animated, speed x%.2f",
-			a.anim.Name, a.anim.Duration, len(a.anim.Tracks), *animSpeed)
-	}
-
 	win.SetScrollCallback(func(_ *glfw.Window, _ float64, yoff float64) {
 		a.scroll += yoff
 	})
@@ -242,7 +217,7 @@ func main() {
 			// The right-hand X has no legacy button bit; the action manifest
 			// binds it (and only it) to the dash action. SteamVR wants an
 			// absolute manifest path.
-			if manifest, err := filepath.Abs("assets/actions.json"); err != nil {
+			if manifest, err := filepath.Abs("config/actions.json"); err != nil {
 				log.Printf("dash action manifest path: %v (dash falls back to grip)", err)
 			} else if err := vr.InitActions(manifest); err != nil {
 				log.Printf("dash action manifest: %v (dash falls back to grip)", err)
@@ -284,6 +259,13 @@ func main() {
 		log.Printf("GL error after setup: 0x%x", e)
 	}
 
+	if err := audio.Init(); err != nil {
+		log.Printf("audio: %v — running silent", err)
+	} else {
+		defer audio.Close()
+		log.Printf("audio: OpenAL ready (procedural clips)")
+	}
+
 	frame := 0
 	lastLog := 0.0
 	shotFramesDone := 0
@@ -291,7 +273,7 @@ func main() {
 	for !win.ShouldClose() {
 		glfw.PollEvents()
 		a.handleInput()
-		a.advanceAnimation()
+		a.advanceTime()
 
 		if a.vrActive {
 			if vr.QuitRequested() {
@@ -312,6 +294,8 @@ func main() {
 		a.updatePhysics(a.dt)
 		a.checkGoal()
 		a.updateWarp()
+		a.updateFireworks(glfw.GetTime())
+		a.updateAudio(a.dt)
 		if a.fireworks != nil {
 			a.fireworks.Update(a.dt)
 		}
@@ -356,8 +340,8 @@ func (a *app) logVRTracking() {
 	log.Printf("controllers: left=%v(%d) right=%v(%d)", lok, ldev, rok, rdev)
 }
 
-// advanceAnimation integrates the clip clock and rebuilds the joint palette.
-func (a *app) advanceAnimation() {
+// advanceTime integrates the frame clock.
+func (a *app) advanceTime() {
 	now := glfw.GetTime()
 	dt := float32(now - a.lastTime)
 	a.lastTime = now
@@ -368,30 +352,11 @@ func (a *app) advanceAnimation() {
 		dt = 0.1 // avoid a huge jump after a stall
 	}
 	a.dt = dt
-
-	if a.anim != nil && !a.paused {
-		a.animTime += dt * a.animSpeed
-		if d := a.anim.Duration; d > 0 {
-			for a.animTime >= d {
-				a.animTime -= d
-			}
-		}
-	}
-	a.palette = a.model.Palette(a.anim, a.animTime)
 }
 
 func (a *app) handleInput() {
 	if a.win.GetKey(glfw.KeyEscape) == glfw.Press {
 		a.win.SetShouldClose(true)
-	}
-	if a.win.GetKey(glfw.KeyP) == glfw.Press {
-		if !a.pauseDown {
-			a.pauseDown = true
-			a.paused = !a.paused
-			log.Printf("animation paused=%v (t=%.2fs)", a.paused, a.animTime)
-		}
-	} else {
-		a.pauseDown = false
 	}
 	if a.win.GetKey(glfw.KeyR) == glfw.Press {
 		if a.orbitCamera() {
@@ -479,6 +444,8 @@ const (
 	glideSpeed     = 5.0
 	// warpDelay is how long the fireworks play before the next teleport.
 	warpDelay = 6.0
+	// showSeconds caps a clear show even if the player stays on the goal.
+	showSeconds = 10.0
 )
 
 // updateDesktop drives the player rig from the keyboard when no headset is
@@ -724,7 +691,7 @@ func (a *app) tryJump() {
 		a.airJumps = 1
 		return
 	}
-	if a.airJumps <= 0 {
+	if !a.hasAirJump() || a.airJumps <= 0 {
 		return
 	}
 	a.airJumps--
@@ -737,7 +704,7 @@ func (a *app) tryJump() {
 // tryDash starts a short forward burst along the current facing. The direction
 // is locked in so turning the head mid-dash does not curve it.
 func (a *app) tryDash() {
-	if a.dashT > 0 || a.dashCd > 0 {
+	if !a.hasDash() || a.dashT > 0 || a.dashCd > 0 {
 		return
 	}
 	yaw := a.facingYaw()
@@ -762,6 +729,63 @@ func (a *app) noteGlideMove(move mgl32.Vec3, dt float32) {
 	}
 }
 
+// showShouldStop reports whether the clear show should end: it has run for
+// showSeconds, or the player has left the goal platform (walked, fallen or
+// teleported away). Jumping straight up keeps it going.
+func showShouldStop(now, until float64, x, y, z float32, goal scene.Platform) (stop bool, why string) {
+	if until > 0 && now > until {
+		return true, "time is up"
+	}
+	if absf(x-goal.Center[0]) > goal.Half[0]+1.0 || absf(z-goal.Center[1]) > goal.Half[1]+1.0 {
+		return true, "left the goal platform"
+	}
+	if y < goal.Top-1.5 {
+		return true, "fell off the goal platform"
+	}
+	return false, ""
+}
+
+// updateFireworks ends the show once the player leaves the goal or time runs
+// out, so the sky does not keep booming behind them.
+func (a *app) updateFireworks(now float64) {
+	if a.fireworks == nil || a.showUntil == 0 {
+		return
+	}
+	if stop, why := showShouldStop(now, a.showUntil, a.rigPos[0], a.rigY, a.rigPos[2], a.showGoal); stop {
+		a.fireworks.Stop()
+		a.showUntil = 0
+		log.Printf("fireworks: stopped (%s)", why)
+	}
+}
+
+// updateAudio keeps the glide wind in step with the player and plays a boom
+// for every firework burst.
+func (a *app) updateAudio(dt float32) {
+	if a.fireworks != nil {
+		if n := a.fireworks.Explosions(); n != a.lastBoom {
+			a.lastBoom = n
+			audio.Play(audio.Firework, 0.85)
+		}
+	}
+
+	target, pitch := float32(0), float32(1)
+	if a.gliding() {
+		speed := glideSpeed + a.carryVel.Len()
+		target = 0.06 + 0.014*speed
+		if target > 0.28 {
+			target = 0.28
+		}
+		pitch = 0.85 + 0.02*speed
+	}
+	blend := dt * 6
+	if blend > 1 {
+		blend = 1
+	}
+	a.windGain += (target - a.windGain) * blend
+	a.windPitch += (pitch - a.windPitch) * blend
+	audio.Wind(a.windGain, a.windPitch)
+}
+
 // checkRings boosts the player when they fly through a ring this frame. The
 // rings' planes face the course axis, so a Z crossing inside the hoop counts.
 func (a *app) checkRings() {
@@ -776,6 +800,7 @@ func (a *app) checkRings() {
 		}
 		a.ringsHit++
 		a.vy = 0
+		audio.Play(audio.Boost, 0.9)
 		yaw := a.facingYaw()
 		dir := mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
 		a.setCarry(dir.Mul(ringBoost), ringDrag)
@@ -788,7 +813,27 @@ func (a *app) checkRings() {
 // gliding reports whether the player is holding glide while airborne and
 // already falling: holding it on the way up must not soften the jump.
 func (a *app) gliding() bool {
-	return a.glideHeld && !a.grounded && a.vy <= 0
+	return a.hasGlide() && a.glideHeld && !a.grounded && a.vy <= 0
+}
+
+// Abilities unlock with the course that introduces them, so earlier courses
+// cannot be cheated with moves the player has not learned yet.
+func (a *app) hasAirJump() bool { return a.course >= 3 }
+func (a *app) hasDash() bool    { return a.course >= 4 }
+func (a *app) hasGlide() bool   { return a.course >= 5 }
+
+// unlocksAt names what arriving on a course adds, for the log.
+func unlocksAt(course int) string {
+	switch course {
+	case 3:
+		return "double jump"
+	case 4:
+		return "dash"
+	case 5:
+		return "glide"
+	default:
+		return "nothing new"
+	}
 }
 
 // moveSpeed is the horizontal speed cap; gliding drifts a little faster than
@@ -898,10 +943,20 @@ func (a *app) updatePhysics(dt float32) {
 	a.rigY += a.vy * dt
 	if a.vy <= 0 {
 		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], prevY+0.02); ok && a.rigY <= s {
+			impact := -a.vy
 			a.rigY = s
 			a.vy = 0
 			a.grounded = true
 			a.airJumps = 1
+			if impact > 4 {
+				gain := impact / 14
+				if gain > 1 {
+					gain = 1
+				} else if gain < 0.3 {
+					gain = 0.3
+				}
+				audio.Play(audio.Landing, gain)
+			}
 			a.startBounce()
 			return
 		}
@@ -960,6 +1015,8 @@ func (a *app) checkGoal() {
 			absf(a.rigPos[2]-p.Center[1]) <= p.Half[1] {
 			a.cleared[p.Level] = true
 			a.fireworks.Start(mgl32.Vec3{p.Center[0], p.Top, p.Center[1]})
+			a.showGoal = p
+			a.showUntil = glfw.GetTime() + showSeconds
 			log.Printf("level %d clear: fireworks over the goal platform", p.Level)
 			if next := p.Level + 1; next < len(courseSpawns) {
 				a.warpAt = glfw.GetTime() + warpDelay
@@ -992,6 +1049,8 @@ func (a *app) updateWarp() {
 	}
 	a.warpAt = 0
 	spawn := courseSpawns[a.warpLevel]
+	a.course = a.warpLevel
+	log.Printf("level %d unlocks: %s", a.course, unlocksAt(a.course))
 	a.rigPos = mgl32.Vec3{spawn.x, 0, spawn.z}
 	a.rigY = spawn.top
 	a.vy = 0
@@ -1141,20 +1200,6 @@ func (a *app) aimTarget() (mgl32.Vec3, bool) {
 	return target, true
 }
 
-// modelPos is where the character stands in the plaza. It never moves.
-var modelPos = mgl32.Vec3{0, 0, -3.0}
-
-func (a *app) placement() mgl32.Mat4 {
-	scale := a.heightM / a.model.Height()
-	orient := mgl32.Ident4()
-	if a.model.ZUp {
-		orient = mgl32.HomogRotate3DX(float32(-math.Pi / 2))
-	}
-	return mgl32.Translate3D(modelPos[0], modelPos[1], modelPos[2]).
-		Mul4(orient).
-		Mul4(mgl32.Scale3D(scale, scale, scale))
-}
-
 // player is the rig transform applied to the tracked head pose.
 func (a *app) player() mgl32.Mat4 {
 	return mgl32.Translate3D(a.rigPos[0], a.rigY, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
@@ -1178,8 +1223,6 @@ func (a *app) renderEyes() {
 		// stand the virtual camera at eye height instead of at the floor.
 		head = mgl32.Translate3D(0, 1.6, 0)
 	}
-	plc := a.placement()
-
 	player := a.player()
 	for eye := 0; eye < 2; eye++ {
 		proj := vr.Projection(eye, 0.05, 400)
@@ -1190,7 +1233,7 @@ func (a *app) renderEyes() {
 		rt := a.eyes[eye]
 		rt.Bind()
 		gl.Viewport(0, 0, rt.W, rt.H)
-		a.renderer.Draw(view, proj, plc, a.palette, camPos, bg)
+		a.renderer.Draw(view, proj, camPos, bg)
 		a.renderer.DrawMarker(view, proj, a.markerPos, a.markerValid)
 		if a.fireworks != nil {
 			a.fireworks.Draw(view, proj)
@@ -1218,7 +1261,7 @@ func (a *app) renderWindow() {
 	aspect := float32(w) / float32(h)
 	view, eye, fov := a.windowCamera()
 	proj := mgl32.Perspective(fov, aspect, 0.05, 400)
-	a.renderer.Draw(view, proj, a.placement(), a.palette, eye, bg)
+	a.renderer.Draw(view, proj, eye, bg)
 	if a.fireworks != nil {
 		a.fireworks.Draw(view, proj)
 	}

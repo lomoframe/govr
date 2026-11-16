@@ -114,6 +114,8 @@ func TestEverySlabIsReachableByJumping(t *testing.T) {
 func testApp() *app {
 	world := scene.Plaza()
 	return &app{
+		// All abilities unlocked: individual tests opt into the course gating.
+		course:     6,
 		platforms:  world.Platforms,
 		rings:      world.Rings,
 		grounded:   true,
@@ -734,6 +736,89 @@ func TestRingsCarryThePlayerToTheGoal(t *testing.T) {
 	}
 	if absf(a.rigPos[2]-goal.Center[1]) > goal.Half[1]+0.15 {
 		t.Fatalf("landed at z=%.2f, outside the goal at %.2f", a.rigPos[2], goal.Center[1])
+	}
+}
+
+// TestAbilitiesUnlockByCourse pins the progression: the air jump arrives on
+// course 3, the dash on 4 and the glide on 5, so earlier courses cannot use
+// them.
+func TestAbilitiesUnlockByCourse(t *testing.T) {
+	airborne := func(course int) *app {
+		a := testApp()
+		a.course = course
+		a.rigPos = mgl32.Vec3{0, 0, 0}
+		a.rigY = 100
+		a.grounded = false
+		a.vy = 2 // rising
+		return a
+	}
+
+	a := airborne(2)
+	a.airJumps = 1
+	a.tryJump()
+	if a.vy != 2 {
+		t.Fatalf("course 2 spent an air jump: vy=%.2f", a.vy)
+	}
+	a.tryDash()
+	if a.dashT > 0 {
+		t.Fatal("course 2 allowed a dash")
+	}
+	a.glideHeld = true
+	a.vy = -1
+	if a.gliding() {
+		t.Fatal("course 2 allowed gliding")
+	}
+
+	a = airborne(3)
+	a.airJumps = 1
+	a.tryJump()
+	if a.vy <= 2 {
+		t.Fatalf("course 3 did not allow the double jump: vy=%.2f", a.vy)
+	}
+	a.tryDash()
+	if a.dashT > 0 {
+		t.Fatal("course 3 allowed a dash")
+	}
+
+	a = airborne(4)
+	a.tryDash()
+	if a.dashT <= 0 {
+		t.Fatal("course 4 did not allow the dash")
+	}
+	a.glideHeld = true
+	a.vy = -1
+	if a.gliding() {
+		t.Fatal("course 4 allowed gliding")
+	}
+
+	a = airborne(5)
+	a.glideHeld = true
+	a.vy = -1
+	if !a.gliding() {
+		t.Fatal("course 5 did not allow gliding")
+	}
+}
+
+// TestShowStopsWhenThePlayerLeaves pins the fireworks end condition: 10 s of
+// show, or leaving the goal platform (jumping straight up is fine).
+func TestShowStopsWhenThePlayerLeaves(t *testing.T) {
+	goal := scene.Platform{Center: [2]float32{0, -8}, Half: [2]float32{2, 2}, Top: 5}
+	cases := []struct {
+		name    string
+		now     float64
+		x, y, z float32
+		want    bool
+	}{
+		{"standing on the goal", 100, 0, 5, -8, false},
+		{"jumped straight up", 100, 0, 9, -8, false},
+		{"walked off sideways", 100, 6, 5, -8, true},
+		{"fell below the platform", 100, 0, 2, -8, true},
+		{"time is up", 111, 0, 5, -8, true},
+	}
+	for _, c := range cases {
+		if stop, _ := showShouldStop(c.now, 110, c.x, c.y, c.z, goal); stop != c.want {
+			t.Errorf("%s: stop=%v, want %v", c.name, stop, c.want)
+		}
 	}
 }
 

@@ -34,6 +34,8 @@ type Fireworks struct {
 	timer    float32
 	active   bool
 	origin   mgl32.Vec3
+	// explosions counts burst events so the app can play a sound per burst.
+	explosions int
 }
 
 var fireworkColors = []mgl32.Vec3{
@@ -78,19 +80,20 @@ func (f *Fireworks) Start(origin mgl32.Vec3) {
 	f.timer = 0.15
 }
 
-// Update advances the particles by dt seconds.
+// Update advances the particles by dt seconds. Stopping the show only stops
+// new launches: shells already in the air still rise, burst and fade out, so
+// the animation finishes instead of freezing mid-frame.
 func (f *Fireworks) Update(dt float32) {
-	if !f.active {
-		return
-	}
 	if dt > 0.05 {
 		dt = 0.05
 	}
 
-	f.timer -= dt
-	if f.timer <= 0 {
-		f.timer = 0.5 + f.rng.Float32()*0.7
-		f.launch()
+	if f.active {
+		f.timer -= dt
+		if f.timer <= 0 {
+			f.timer = 0.5 + f.rng.Float32()*0.7
+			f.launch()
+		}
 	}
 
 	for i := 0; i < len(f.shells); i++ {
@@ -143,7 +146,15 @@ func (f *Fireworks) launch() {
 	})
 }
 
+// Stop ends the show: no new shells launch, the sparks already in the air
+// fade out on their own.
+func (f *Fireworks) Stop() { f.active = false }
+
+// Explosions reports how many bursts have happened so far.
+func (f *Fireworks) Explosions() int { return f.explosions }
+
 func (f *Fireworks) explode(center mgl32.Vec3, color mgl32.Vec3) {
+	f.explosions++
 	// Bright core flash.
 	f.addSpark(spark{
 		pos: center, vel: mgl32.Vec3{}, color: mgl32.Vec3{1, 1, 0.95},

@@ -1,34 +1,24 @@
-// Package gfx renders the human model and an optional procedural backdrop
-// with raw OpenGL.
+// Package gfx renders the procedural backdrop, the teleport marker and the
+// fireworks with raw OpenGL.
 package gfx
 
 import (
 	"fmt"
-	"image"
-	"image/color"
 	"math"
 	"unsafe"
 
 	"github.com/go-gl/mathgl/mgl32"
 
 	"govr/internal/gl"
-	"govr/internal/model"
 	"govr/internal/scene"
 )
 
-const maxJoints = 64
-
-// Renderer owns the GPU resources for one skinned model plus the scene.
+// Renderer owns the GPU resources for the scene, the marker and the effects.
 type Renderer struct {
-	modelProg  gl.Program
 	staticProg gl.Program
 	unlitProg  gl.Program
 	floorProg  gl.Program
 
-	modelLoc struct {
-		model, viewProj, joints, camPos, texture, baseColor, hasTexture int32
-		sunDir, sunColor, ambient, fogColor, fogNear, fogFar            int32
-	}
 	staticLoc struct {
 		model, viewProj, tint, emissive   int32
 		sunDir, sunColor, ambient         int32
@@ -41,10 +31,8 @@ type Renderer struct {
 		viewProj, camPos, bg int32
 	}
 
-	prims      []primGPU
-	paletteBuf []float32
-	parts      []staticPart
-	hasScene   bool
+	parts    []staticPart
+	hasScene bool
 
 	sunDir, sunColor, ambient, fogColor mgl32.Vec3
 	fogNear, fogFar                     float32
@@ -52,15 +40,6 @@ type Renderer struct {
 	floorVAO uint32
 	floorVBO uint32
 	marker   staticPart
-
-	texture   uint32
-	baseColor [4]float32
-	textured  bool
-}
-
-type primGPU struct {
-	vao, vbo, ibo uint32
-	count         int32
 }
 
 type staticPart struct {
@@ -71,23 +50,19 @@ type staticPart struct {
 	unlit         bool
 }
 
-// New uploads the model and scene, and compiles the shaders. A current GL
-// context is required. A nil scene falls back to the neutral grid backdrop.
-func New(m *model.Model, tex image.Image, sc *scene.Scene) (*Renderer, error) {
+// New uploads the scene and compiles the shaders. A current GL context is
+// required. A nil scene falls back to the neutral grid backdrop.
+func New(sc *scene.Scene) (*Renderer, error) {
 	r := &Renderer{
-		baseColor: m.BaseColor,
-		sunDir:    mgl32.Vec3{0.35, 0.70, 0.60}.Normalize(),
-		sunColor:  mgl32.Vec3{1.0, 0.94, 0.82},
-		ambient:   mgl32.Vec3{0.32, 0.35, 0.42},
-		fogColor:  mgl32.Vec3{0.04, 0.05, 0.06},
-		fogNear:   60,
-		fogFar:    140,
+		sunDir:   mgl32.Vec3{0.35, 0.70, 0.60}.Normalize(),
+		sunColor: mgl32.Vec3{1.0, 0.94, 0.82},
+		ambient:  mgl32.Vec3{0.32, 0.35, 0.42},
+		fogColor: mgl32.Vec3{0.04, 0.05, 0.06},
+		fogNear:  60,
+		fogFar:   140,
 	}
 	var err error
 
-	if r.modelProg, err = gl.NewProgram(modelVertexShader, modelFragmentShader); err != nil {
-		return nil, fmt.Errorf("model shader: %w", err)
-	}
 	if r.staticProg, err = gl.NewProgram(staticVertexShader, staticFragmentShader); err != nil {
 		return nil, fmt.Errorf("scene shader: %w", err)
 	}
@@ -97,20 +72,6 @@ func New(m *model.Model, tex image.Image, sc *scene.Scene) (*Renderer, error) {
 	if r.floorProg, err = gl.NewProgram(floorVertexShader, floorFragmentShader); err != nil {
 		return nil, fmt.Errorf("floor shader: %w", err)
 	}
-
-	r.modelLoc.model = r.modelProg.Loc("uModel")
-	r.modelLoc.viewProj = r.modelProg.Loc("uViewProj")
-	r.modelLoc.joints = r.modelProg.Loc("uJoints")
-	r.modelLoc.camPos = r.modelProg.Loc("uCamPos")
-	r.modelLoc.texture = r.modelProg.Loc("uTexture")
-	r.modelLoc.baseColor = r.modelProg.Loc("uBaseColor")
-	r.modelLoc.hasTexture = r.modelProg.Loc("uHasTexture")
-	r.modelLoc.sunDir = r.modelProg.Loc("uSunDir")
-	r.modelLoc.sunColor = r.modelProg.Loc("uSunColor")
-	r.modelLoc.ambient = r.modelProg.Loc("uAmbient")
-	r.modelLoc.fogColor = r.modelProg.Loc("uFogColor")
-	r.modelLoc.fogNear = r.modelProg.Loc("uFogNear")
-	r.modelLoc.fogFar = r.modelProg.Loc("uFogFar")
 
 	r.staticLoc.model = r.staticProg.Loc("uModel")
 	r.staticLoc.viewProj = r.staticProg.Loc("uViewProj")
@@ -130,19 +91,6 @@ func New(m *model.Model, tex image.Image, sc *scene.Scene) (*Renderer, error) {
 	r.floorLoc.viewProj = r.floorProg.Loc("uViewProj")
 	r.floorLoc.camPos = r.floorProg.Loc("uCamPos")
 	r.floorLoc.bg = r.floorProg.Loc("uBg")
-
-	if len(m.Skin.Joints) > maxJoints {
-		return nil, fmt.Errorf("skeleton has %d joints, shader supports %d", len(m.Skin.Joints), maxJoints)
-	}
-	r.paletteBuf = make([]float32, 16*maxJoints)
-
-	for _, p := range m.Primitives {
-		gpu, err := uploadPrimitive(p)
-		if err != nil {
-			return nil, err
-		}
-		r.prims = append(r.prims, gpu)
-	}
 
 	if sc != nil {
 		r.hasScene = true
@@ -176,45 +124,7 @@ func New(m *model.Model, tex image.Image, sc *scene.Scene) (*Renderer, error) {
 		r.marker = marker
 	}
 
-	if tex != nil {
-		r.texture = uploadTexture(tex)
-		r.textured = true
-	}
-
 	return r, nil
-}
-
-func uploadPrimitive(p model.Primitive) (primGPU, error) {
-	if len(p.Indices) == 0 || len(p.Vertices) == 0 {
-		return primGPU{}, fmt.Errorf("empty primitive")
-	}
-	gpu := primGPU{
-		vao:   gl.GenVAO(),
-		vbo:   gl.GenBuffer(),
-		ibo:   gl.GenBuffer(),
-		count: int32(len(p.Indices)),
-	}
-
-	gl.BindVAO(gpu.vao)
-	gl.BindBuffer(gl.ArrayBuffer, gpu.vbo)
-	gl.BufferData(gl.ArrayBuffer, vertexBytes(p.Vertices), gl.StaticDraw)
-	gl.BindBuffer(gl.ElementArrayBuffer, gpu.ibo)
-	gl.BufferData(gl.ElementArrayBuffer, uint32Bytes(p.Indices), gl.StaticDraw)
-
-	stride := int32(model.VertexStride)
-	gl.EnableAttrib(0)
-	gl.AttribPtr(0, 3, gl.Float, false, stride, 0)
-	gl.EnableAttrib(1)
-	gl.AttribPtr(1, 3, gl.Float, false, stride, 12)
-	gl.EnableAttrib(2)
-	gl.AttribPtr(2, 2, gl.Float, false, stride, 24)
-	gl.EnableAttrib(3)
-	gl.AttribIntPtr(3, 4, gl.UnsignedShort, stride, 32)
-	gl.EnableAttrib(4)
-	gl.AttribPtr(4, 4, gl.Float, false, stride, 40)
-	gl.BindVAO(0)
-
-	return gpu, nil
 }
 
 func uploadStatic(part scene.Part) (staticPart, error) {
@@ -249,43 +159,6 @@ func uploadStatic(part scene.Part) (staticPart, error) {
 	gl.BindVAO(0)
 
 	return gpu, nil
-}
-
-func uploadTexture(img image.Image) uint32 {
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	pixels := make([]byte, w*h*4)
-	i := 0
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-			pixels[i+0] = c.R
-			pixels[i+1] = c.G
-			pixels[i+2] = c.B
-			pixels[i+3] = c.A
-			i += 4
-		}
-	}
-
-	tex := gl.GenTexture()
-	gl.BindTexture(gl.Texture2D, tex)
-	gl.PixelStore(gl.UnpackAlignment, 1)
-	gl.TexImage2D(gl.Texture2D, int32(gl.RGBA8), int32(w), int32(h), gl.RGBA, gl.UnsignedByte,
-		unsafe.Pointer(&pixels[0]))
-	gl.TexParamI(gl.Texture2D, gl.TextureMinFilter, int32(gl.Linear))
-	gl.TexParamI(gl.Texture2D, gl.TextureMagFilter, int32(gl.Linear))
-	gl.TexParamI(gl.Texture2D, gl.TextureWrapS, int32(gl.Repeat))
-	gl.TexParamI(gl.Texture2D, gl.TextureWrapT, int32(gl.Repeat))
-	gl.BindTexture(gl.Texture2D, 0)
-	return tex
-}
-
-func vertexBytes(verts []model.Vertex) []byte {
-	if len(verts) == 0 {
-		return nil
-	}
-	size := int(unsafe.Sizeof(verts[0]))
-	return unsafe.Slice((*byte)(unsafe.Pointer(&verts[0])), size*len(verts))
 }
 
 func sceneVertexBytes(verts []scene.Vertex) []byte {
@@ -352,28 +225,8 @@ func (r *Renderer) DrawMarker(view, proj mgl32.Mat4, pos mgl32.Vec3, valid bool)
 	gl.Enable(gl.CullFace)
 }
 
-// jointBuffer flattens the palette into a reusable float buffer.
-func (r *Renderer) jointBuffer(palette []mgl32.Mat4) []float32 {
-	if len(palette) == 0 {
-		ident := mgl32.Ident4()
-		return ident[:]
-	}
-	n := len(palette) * 16
-	if n > len(r.paletteBuf) {
-		n = len(r.paletteBuf)
-	}
-	flatten := r.paletteBuf[:n]
-	for i, m := range palette {
-		if i*16+16 > n {
-			break
-		}
-		copy(flatten[i*16:], m[:])
-	}
-	return flatten
-}
-
-// Draw renders the background, the scene and the model for one eye.
-func (r *Renderer) Draw(view, proj, placement mgl32.Mat4, palette []mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32) {
+// Draw renders the background and the scene for one eye.
+func (r *Renderer) Draw(view, proj mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32) {
 	viewProj := proj.Mul4(view)
 
 	gl.ClearColor(bg[0], bg[1], bg[2], 1)
@@ -396,32 +249,6 @@ func (r *Renderer) Draw(view, proj, placement mgl32.Mat4, palette []mgl32.Mat4, 
 		gl.DrawArrays(gl.Triangles, 0, 6)
 	}
 
-	gl.UseProgram(uint32(r.modelProg))
-	r.modelProg.Mat4(r.modelLoc.model, placement)
-	r.modelProg.Mat4(r.modelLoc.viewProj, viewProj)
-	r.modelProg.Mat4Array(r.modelLoc.joints, r.jointBuffer(palette))
-	r.modelProg.Vec3(r.modelLoc.camPos, camPos[0], camPos[1], camPos[2])
-	r.modelProg.Vec4(r.modelLoc.baseColor, r.baseColor[0], r.baseColor[1], r.baseColor[2], r.baseColor[3])
-	r.modelProg.Vec3(r.modelLoc.sunDir, r.sunDir[0], r.sunDir[1], r.sunDir[2])
-	r.modelProg.Vec3(r.modelLoc.sunColor, r.sunColor[0], r.sunColor[1], r.sunColor[2])
-	r.modelProg.Vec3(r.modelLoc.ambient, r.ambient[0], r.ambient[1], r.ambient[2])
-	r.modelProg.Vec3(r.modelLoc.fogColor, r.fogColor[0], r.fogColor[1], r.fogColor[2])
-	r.modelProg.Float(r.modelLoc.fogNear, r.fogNear)
-	r.modelProg.Float(r.modelLoc.fogFar, r.fogFar)
-	if r.textured {
-		gl.ActiveTexture(gl.Texture0)
-		gl.BindTexture(gl.Texture2D, r.texture)
-		r.modelProg.Int(r.modelLoc.texture, 0)
-		r.modelProg.Int(r.modelLoc.hasTexture, 1)
-	} else {
-		r.modelProg.Int(r.modelLoc.hasTexture, 0)
-	}
-
-	for _, p := range r.prims {
-		gl.BindVAO(p.vao)
-		gl.DrawElements(gl.Triangles, p.count, gl.UnsignedInt)
-	}
-	gl.BindVAO(0)
 }
 
 func (r *Renderer) drawSky(viewProj mgl32.Mat4) {
@@ -464,76 +291,6 @@ func (r *Renderer) drawScene(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 	}
 	gl.BindVAO(0)
 }
-
-const modelVertexShader = `#version 410 core
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec2 aUV;
-layout(location = 3) in uvec4 aJoints;
-layout(location = 4) in vec4 aWeights;
-
-uniform mat4 uModel;
-uniform mat4 uViewProj;
-uniform mat4 uJoints[64];
-
-out vec3 vNormal;
-out vec3 vWorld;
-out vec2 vUV;
-
-void main() {
-    mat4 skin = aWeights.x * uJoints[aJoints.x]
-              + aWeights.y * uJoints[aJoints.y]
-              + aWeights.z * uJoints[aJoints.z]
-              + aWeights.w * uJoints[aJoints.w];
-    vec4 world = uModel * skin * vec4(aPos, 1.0);
-    vWorld = world.xyz;
-    vNormal = mat3(uModel) * mat3(skin) * aNormal;
-    vUV = aUV;
-    gl_Position = uViewProj * world;
-}
-`
-
-const modelFragmentShader = `#version 410 core
-in vec3 vNormal;
-in vec3 vWorld;
-in vec2 vUV;
-
-uniform sampler2D uTexture;
-uniform vec4 uBaseColor;
-uniform int uHasTexture;
-uniform vec3 uCamPos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uAmbient;
-uniform vec3 uFogColor;
-uniform float uFogNear;
-uniform float uFogFar;
-
-out vec4 fragColor;
-
-void main() {
-    vec3 N = normalize(vNormal);
-    if (!gl_FrontFacing) {
-        N = -N;
-    }
-    vec3 V = normalize(uCamPos - vWorld);
-
-    float key = max(dot(N, normalize(uSunDir)), 0.0);
-    float fill = max(dot(N, normalize(vec3(-uSunDir.x, 0.35, -uSunDir.z))), 0.0);
-
-    vec3 base = uBaseColor.rgb;
-    if (uHasTexture == 1) {
-        base *= texture(uTexture, vec2(vUV.x, 1.0 - vUV.y)).rgb;
-    }
-
-    float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-    vec3 color = base * (uAmbient + uSunColor * (0.95 * key + 0.22 * fill));
-    color += rim * vec3(0.10, 0.16, 0.26) + uSunColor * 0.06;
-
-    float fog = clamp((length(uCamPos - vWorld) - uFogNear) / max(uFogFar - uFogNear, 1.0), 0.0, 1.0);
-    fragColor = vec4(mix(color, uFogColor, fog), 1.0);
-}
-`
 
 const staticVertexShader = `#version 410 core
 layout(location = 0) in vec3 aPos;
