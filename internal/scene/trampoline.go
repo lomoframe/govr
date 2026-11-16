@@ -86,7 +86,7 @@ func trampolineLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	// --- goal ---------------------------------------------------------------
 	const goalZ = float32(-95.45)
 	const goalTop = float32(5.7)
-	addGoalIsland(rock, stoneTrim, goldTrim, glow, 0, goalTop, goalZ)
+	addGoalIsland(rock, stoneTrim, goldTrim, glow, 0, goalTop, goalZ, 2.85)
 	platforms = append(platforms, Platform{
 		Center: [2]float32{0, goalZ},
 		Half:   [2]float32{2.6, 2.6},

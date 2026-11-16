@@ -120,7 +120,7 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform) {
 
 	// --- goal platform ------------------------------------------------------
 	goalZ := float32(GoalZ)
-	addGoalIsland(&rock, &stoneTrim, &goldTrim, &glow, GoalX, GoalTop, goalZ)
+	addGoalIsland(&rock, &stoneTrim, &goldTrim, &glow, GoalX, GoalTop, goalZ, 2.85)
 
 	platforms = append(platforms, Platform{
 		Center: [2]float32{GoalX, goalZ},
@@ -130,6 +130,7 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform) {
 	})
 
 	platforms = append(platforms, trampolineLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
+	platforms = append(platforms, stepsLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 
 	return []Part{
 		rock.mesh([4]float32{1, 1, 1, 1}, 0, false),
@@ -140,22 +141,23 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform) {
 }
 
 // addGoalIsland builds the gold disc that ends a course: a stone plinth, a
-// glowing gold walking surface, four braziers and a central beacon.
-func addGoalIsland(rock, stoneTrim, goldTrim, glow *builder, cx, top, cz float32) {
+// glowing gold walking surface, four braziers and a central beacon. radius is
+// the walking disc; the rest of the island scales with it.
+func addGoalIsland(rock, stoneTrim, goldTrim, glow *builder, cx, top, cz, radius float32) {
 	c := levelColors
-	stoneTrim.cylinder([3]float32{cx, top - 0.35, cz}, 2.85, 0.7, 20, c.stoneLight)
-	rock.cylinder([3]float32{cx, top - 1.2, cz}, 1.9, 1.0, 16, c.stoneDark)
-	rock.cone(cx, top-3.6, cz, 1.5, 2.1, 8, c.stoneDark)
-	goldTrim.cylinder([3]float32{cx, top + 0.01, cz}, 2.92, 0.1, 20, c.gold)
+	stoneTrim.cylinder([3]float32{cx, top - 0.35, cz}, radius, 0.7, 20, c.stoneLight)
+	rock.cylinder([3]float32{cx, top - 1.2, cz}, radius*0.667, 1.0, 16, c.stoneDark)
+	rock.cone(cx, top-3.6, cz, radius*0.526, 2.1, 8, c.stoneDark)
+	goldTrim.cylinder([3]float32{cx, top + 0.01, cz}, radius*1.024, 0.1, 20, c.gold)
 	// Cylinder caps face down in this builder, so the walking surface needs an
 	// explicit upward disc.
-	goldTrim.disc(cx, top+0.02, cz, 2.85, 20, c.gold)
+	goldTrim.disc(cx, top+0.02, cz, radius, 20, c.gold)
 
 	// Landing here starts the show.
 	for _, deg := range []float64{45, 135, 225, 315} {
 		a := deg * math.Pi / 180
-		fx := cx + float32(math.Cos(a))*2.1
-		fz := cz + float32(math.Sin(a))*2.1
+		fx := cx + float32(math.Cos(a))*radius*0.737
+		fz := cz + float32(math.Sin(a))*radius*0.737
 		stoneTrim.cylinder([3]float32{fx, top + 0.6, fz}, 0.14, 1.2, 6, c.iron)
 		glow.cone(fx, top+1.2, fz, 0.3, 0.55, 6, c.flame)
 	}

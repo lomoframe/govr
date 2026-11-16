@@ -64,10 +64,12 @@ type app struct {
 	orbit        bool
 	platforms    []scene.Platform
 	fireworks    *gfx.Fireworks
-	cleared      [3]bool
+	cleared      [4]bool
 	warpAt       float64
+	warpLevel    int
 	respawnPos   mgl32.Vec3
 	respawnY     float32
+	airJumps     int
 	teleportHeld bool
 	markerPos    mgl32.Vec3
 	markerValid  bool
@@ -93,6 +95,7 @@ func main() {
 	shotFrames := flag.Int("frames", 40, "frames to render before -screenshot")
 	heightM := flag.Float64("model-height", 1.75, "displayed model height in metres")
 	sceneName := flag.String("scene", "plaza", "backdrop scene: plaza or void")
+	startLevel := flag.Int("level", 1, "start on this course (1-3), skipping the earlier ones")
 	playAnim := flag.Bool("anim", true, "play the model's animation clip")
 	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
@@ -185,6 +188,18 @@ func main() {
 	}
 	if a.orbit {
 		log.Printf("orbit preview camera (player-follow camera disabled)")
+	}
+
+	if *startLevel != 1 {
+		if *startLevel < 1 || *startLevel >= len(courseSpawns) {
+			log.Fatalf("unknown -level %d (want 1-%d)", *startLevel, len(courseSpawns)-1)
+		}
+		spawn := courseSpawns[*startLevel]
+		a.rigPos = mgl32.Vec3{spawn.x, 0, spawn.z}
+		a.rigY = spawn.top
+		a.respawnPos = a.rigPos
+		a.respawnY = a.rigY
+		log.Printf("starting on level %d: %s", *startLevel, spawn.name)
 	}
 
 	if *playAnim && len(m.Animations) > 0 {
@@ -549,6 +564,7 @@ func (a *app) updateFromController(dt float32) {
 				a.rigY = a.markerPos[1]
 				a.vy = 0
 				a.grounded = true
+				a.airJumps = 1
 				log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f y=%.2f)",
 					a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2], a.rigY)
 			}
@@ -604,13 +620,23 @@ func (a *app) moveRig(move mgl32.Vec3) {
 	a.rigPos[0], a.rigPos[2] = nx, nz
 }
 
-// tryJump starts a hop if the player is standing on something.
+// tryJump hops off the ground, or spends the single air jump (the double
+// jump) when the player is already airborne.
 func (a *app) tryJump() {
-	if !a.grounded {
+	if a.grounded {
+		a.vy = jumpSpeed
+		a.grounded = false
+		a.airJumps = 1
 		return
 	}
+	if a.airJumps <= 0 {
+		return
+	}
+	a.airJumps--
 	a.vy = jumpSpeed
-	a.grounded = false
+	if a.vrDebug {
+		log.Printf("double jump at y=%.2f", a.rigY)
+	}
 }
 
 // groundAt returns the highest walkable top at (x, z) that is not above
@@ -639,11 +665,13 @@ func (a *app) updatePhysics(dt float32) {
 	if a.grounded {
 		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], a.rigY+stepUp); ok && s >= a.rigY-0.3 {
 			a.rigY = s
+			a.airJumps = 1
 			a.startBounce()
 			return
 		}
 		a.grounded = false
 		a.vy = 0
+		a.airJumps = 1 // walking off a ledge still leaves the air jump
 	}
 
 	prevY := a.rigY
@@ -654,6 +682,7 @@ func (a *app) updatePhysics(dt float32) {
 			a.rigY = s
 			a.vy = 0
 			a.grounded = true
+			a.airJumps = 1
 			a.startBounce()
 			return
 		}
@@ -665,6 +694,7 @@ func (a *app) updatePhysics(dt float32) {
 		a.rigY = a.respawnY
 		a.vy = 0
 		a.grounded = true
+		a.airJumps = 1
 	}
 }
 
@@ -676,6 +706,7 @@ func (a *app) startBounce() {
 	}
 	a.vy = bounceSpeed
 	a.grounded = false
+	a.airJumps = 1
 	if a.vrDebug {
 		log.Printf("trampoline: bounce from y=%.2f", a.rigY)
 	}
@@ -709,33 +740,46 @@ func (a *app) checkGoal() {
 			a.cleared[p.Level] = true
 			a.fireworks.Start(mgl32.Vec3{p.Center[0], p.Top, p.Center[1]})
 			log.Printf("level %d clear: fireworks over the goal platform", p.Level)
-			if p.Level == 1 {
+			if next := p.Level + 1; next < len(courseSpawns) {
 				a.warpAt = glfw.GetTime() + warpDelay
-				log.Printf("level 2 opens in %.0fs", float64(warpDelay))
+				a.warpLevel = next
+				log.Printf("level %d opens in %.0fs", next, float64(warpDelay))
 			}
 			return
 		}
 	}
 }
 
-// updateWarp moves the player to the trampoline course once the level-one
-// fireworks have had time to play.
+// courseSpawns[N] is where course N begins. Course 1 starts on the plaza
+// bridge, so only 2 and 3 are teleport targets.
+var courseSpawns = [4]struct {
+	x, z, top float32
+	name      string
+}{
+	2: {scene.TrampolineStartX, scene.TrampolineStartZ, scene.TrampolineStartTop, "trampoline course"},
+	3: {scene.StepsStartX, scene.StepsStartZ, scene.StepsStartTop, "stone steps"},
+}
+
+// updateWarp moves the player to the next course once the fireworks have had
+// time to play.
 func (a *app) updateWarp() {
 	if a.warpAt == 0 || glfw.GetTime() < a.warpAt {
 		return
 	}
 	a.warpAt = 0
-	a.rigPos = mgl32.Vec3{scene.TrampolineStartX, 0, scene.TrampolineStartZ}
-	a.rigY = scene.TrampolineStartTop
+	spawn := courseSpawns[a.warpLevel]
+	a.rigPos = mgl32.Vec3{spawn.x, 0, spawn.z}
+	a.rigY = spawn.top
 	a.vy = 0
 	a.grounded = true
+	a.airJumps = 1
 	// Face north along the course, whatever way the headset is turned.
 	a.rigYaw = wrapAngle(-a.headYaw())
 	a.viewPitch = 0
 	a.markerValid, a.teleportHeld = false, false
 	a.respawnPos = a.rigPos
 	a.respawnY = a.rigY
-	log.Printf("level 2: trampoline course at (%.1f, %.1f)", a.rigPos[0], a.rigPos[2])
+	log.Printf("level %d: %s at (%.1f, %.1f)", a.warpLevel, spawn.name, a.rigPos[0], a.rigPos[2])
 }
 
 // plazaDistance is the horizontal distance from the plaza centre.

@@ -214,20 +214,158 @@ func TestPlazaWallClamp(t *testing.T) {
 }
 
 // trampolineCourse returns the second course in play order: the landing pad,
-// the trampoline decks and the goal disc.
+// the trampoline decks and the goal disc. It stops at the level-two goal so
+// the third course is not pulled in.
 func trampolineCourse(t *testing.T) []scene.Platform {
 	t.Helper()
 	all := scene.Plaza().Platforms
+	first, last := -1, -1
 	for i, p := range all {
-		if p.Trampoline {
-			if i == 0 {
-				t.Fatal("trampoline course has no landing pad")
-			}
-			return all[i-1:]
+		if first < 0 && p.Trampoline {
+			first = i
+		}
+		if p.Level == 2 {
+			last = i
+			break
 		}
 	}
-	t.Fatal("level two has no trampoline decks")
+	if first < 1 || last < first {
+		t.Fatal("level two layout is incomplete")
+	}
+	return all[first-1 : last+1]
+}
+
+// stepsCourse returns the third course in play order: the launch pad, the
+// stone steps and the level-three goal.
+func stepsCourse(t *testing.T) []scene.Platform {
+	t.Helper()
+	all := scene.Plaza().Platforms
+	for i, p := range all {
+		if p.Level == 2 {
+			return all[i+1:]
+		}
+	}
+	t.Fatal("level two has no goal platform")
 	return nil
+}
+
+// TestStepsNeedTheDoubleJump proves the third course cannot be cheated with a
+// single hop: every gap is beyond one jump's horizontal reach, so the air
+// jump has to be spent mid-flight.
+func TestStepsNeedTheDoubleJump(t *testing.T) {
+	course := stepsCourse(t)
+	v, g, speed := float64(jumpSpeed), float64(gravity), float64(walkSpeed)
+	for i := 1; i < len(course); i++ {
+		from, to := course[i-1], course[i]
+		dx := float64(to.Center[0] - from.Center[0])
+		dz := float64(to.Center[1] - from.Center[1])
+		dist := math.Hypot(dx, dz)
+		ux, uz := dx/dist, dz/dist
+		extFrom := float64(from.Half[0])*math.Abs(ux) + float64(from.Half[1])*math.Abs(uz)
+		extTo := float64(to.Half[0])*math.Abs(ux) + float64(to.Half[1])*math.Abs(uz)
+		gap := dist - extFrom - extTo
+
+		rise := float64(to.Top - from.Top)
+		var airtime float64
+		if rise > 0 {
+			disc := v*v - 2*g*rise
+			if disc <= 0 {
+				t.Fatalf("step %d is %.2fm higher than the jump apex", i, rise)
+			}
+			airtime = (v + math.Sqrt(disc)) / g
+		} else {
+			airtime = 2 * v / g
+		}
+		reach := speed * airtime
+		if reach >= gap {
+			t.Errorf("step %d -> %d: gap %.2fm is reachable with one jump (%.2fm), the course should need the double jump",
+				i-1, i, gap, reach)
+		}
+	}
+}
+
+// TestDoubleJumpClearsTheStoneSteps hops every gap with a ground jump plus
+// one air jump at the apex and expects to land on the next step.
+func TestDoubleJumpClearsTheStoneSteps(t *testing.T) {
+	course := stepsCourse(t)
+	if last := course[len(course)-1]; last.Level != 3 {
+		t.Fatalf("level three ends on a platform with level %d", last.Level)
+	}
+	const dt = 1.0 / 120
+
+	for i := 1; i < len(course); i++ {
+		from, to := course[i-1], course[i]
+		dx := float64(to.Center[0] - from.Center[0])
+		dz := float64(to.Center[1] - from.Center[1])
+		dist := math.Hypot(dx, dz)
+		ux, uz := float32(dx/dist), float32(dz/dist)
+
+		// Stand just inside the edge of the source step facing the target.
+		ext := float64(from.Half[0])*math.Abs(float64(ux)) + float64(from.Half[1])*math.Abs(float64(uz))
+		start := float32(ext) - 0.12
+		a := testApp()
+		a.rigPos = mgl32.Vec3{from.Center[0] + ux*start, 0, from.Center[1] + uz*start}
+		a.rigY = from.Top
+		a.grounded = true
+
+		a.tryJump()
+		second := false
+		landed := false
+		for step := 0; step < 1200; step++ {
+			if !second && a.vy <= 0 {
+				a.tryJump() // spend the air jump at the apex
+				second = true
+			}
+			a.moveRig(mgl32.Vec3{ux * walkSpeed * dt, 0, uz * walkSpeed * dt})
+			a.updatePhysics(dt)
+			if a.grounded {
+				landed = true
+				break
+			}
+		}
+		if !landed {
+			t.Fatalf("step %d -> %d: still airborne after 10s", i-1, i)
+		}
+		if absf(a.rigY-to.Top) > 0.02 {
+			t.Fatalf("step %d -> %d: landed at y=%.2f, want %.2f", i-1, i, a.rigY, to.Top)
+		}
+		if absf(a.rigPos[0]-to.Center[0]) > to.Half[0]+0.15 ||
+			absf(a.rigPos[2]-to.Center[1]) > to.Half[1]+0.15 {
+			t.Fatalf("step %d -> %d: landed at (%.2f, %.2f) outside the target",
+				i-1, i, a.rigPos[0], a.rigPos[2])
+		}
+	}
+}
+
+// TestJumpBudgetResets checks the double jump is only available once per
+// landing and that walking off a ledge restores it.
+func TestJumpBudgetResets(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{scene.StepsStartX, 0, scene.StepsStartZ}
+	a.rigY = scene.StepsStartTop
+	a.grounded = true
+
+	a.tryJump()
+	if a.airJumps != 1 || a.grounded {
+		t.Fatalf("after the ground jump: airJumps=%d grounded=%v", a.airJumps, a.grounded)
+	}
+	a.tryJump()
+	if a.airJumps != 0 {
+		t.Fatalf("after the air jump: airJumps=%d", a.airJumps)
+	}
+	vy := a.vy
+	a.tryJump()
+	if a.vy != vy {
+		t.Fatalf("a third jump changed vy from %.2f to %.2f", vy, a.vy)
+	}
+
+	// Land and check the budget came back.
+	for i := 0; i < 600 && !a.grounded; i++ {
+		a.updatePhysics(1.0 / 120)
+	}
+	if !a.grounded || a.airJumps != 1 {
+		t.Fatalf("after landing: grounded=%v airJumps=%d", a.grounded, a.airJumps)
+	}
 }
 
 // TestTrampolineBouncesOnLanding drops the player onto a deck and expects an
