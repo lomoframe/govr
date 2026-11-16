@@ -24,7 +24,11 @@ func Plaza() *Scene {
 	var sky, ground, walls, gates, towers, banners, fountain, lamps builder
 
 	// --- sky dome -----------------------------------------------------------
-	sky.sphere(center[0], center[1], center[2], 130, 14, 24, true, func(t float32) [3]float32 {
+	// The dome has to enclose every course: the boost-ring run ends at z=-138
+	// and the plaza sits at the origin, so 180 m keeps the horizon behind all
+	// of it instead of letting the player see past the dome.
+	const skyRadius float32 = 180
+	sky.sphere(center[0], center[1], center[2], skyRadius, 14, 24, true, func(t float32) [3]float32 {
 		return lerp3(horizon, zenith, float32(math.Pow(float64(t), 0.45)))
 	})
 
@@ -142,10 +146,11 @@ func Plaza() *Scene {
 		lamps.cone(lx, 3.55, lz, 0.42, 0.35, 4, iron)
 	}
 
-	levelParts, platforms := plazaLevel(center[0], center[2])
+	levelParts, platforms, rings := plazaLevel(center[0], center[2])
 
 	return &Scene{
-		Name: "plaza",
+		Name:  "plaza",
+		Rings: rings,
 		Parts: append([]Part{
 			sky.mesh([4]float32{1, 1, 1, 1}, 0, true),
 			ground.mesh([4]float32{1, 1, 1, 1}, 0, false),

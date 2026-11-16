@@ -65,7 +65,7 @@ type app struct {
 	orbit        bool
 	platforms    []scene.Platform
 	fireworks    *gfx.Fireworks
-	cleared      [6]bool
+	cleared      [7]bool
 	warpAt       float64
 	warpLevel    int
 	respawnPos   mgl32.Vec3
@@ -79,6 +79,9 @@ type app struct {
 	glideVel     mgl32.Vec3
 	glideHeld    bool
 	glideOn      bool
+	rings        []scene.Ring
+	ringsHit     int
+	prevZ        float32
 	dashHeld     bool
 	teleportHeld bool
 	markerPos    mgl32.Vec3
@@ -105,7 +108,7 @@ func main() {
 	shotFrames := flag.Int("frames", 40, "frames to render before -screenshot")
 	heightM := flag.Float64("model-height", 1.75, "displayed model height in metres")
 	sceneName := flag.String("scene", "plaza", "backdrop scene: plaza or void")
-	startLevel := flag.Int("level", 1, "start on this course (1-5), skipping the earlier ones")
+	startLevel := flag.Int("level", 1, "start on this course (1-6), skipping the earlier ones")
 	playAnim := flag.Bool("anim", true, "play the model's animation clip")
 	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
@@ -152,6 +155,7 @@ func main() {
 
 	var backdrop *scene.Scene
 	var platforms []scene.Platform
+	var rings []scene.Ring
 	switch *sceneName {
 	case "plaza":
 		backdrop = scene.Plaza()
@@ -160,9 +164,11 @@ func main() {
 		log.Fatalf("unknown -scene %q (want plaza or void)", *sceneName)
 	}
 	if backdrop != nil {
-		log.Printf("scene %q: %d parts, %d platforms", backdrop.Name, len(backdrop.Parts), len(backdrop.Platforms))
+		log.Printf("scene %q: %d parts, %d platforms, %d rings",
+			backdrop.Name, len(backdrop.Parts), len(backdrop.Platforms), len(backdrop.Rings))
 		bg = [3]float32{backdrop.FogColor[0], backdrop.FogColor[1], backdrop.FogColor[2]}
 		platforms = backdrop.Platforms
+		rings = backdrop.Rings
 	}
 
 	renderer, err := gfx.New(m, m.Texture, backdrop)
@@ -190,6 +196,7 @@ func main() {
 		grounded:   true,
 		orbit:      *orbitCam,
 		platforms:  platforms,
+		rings:      rings,
 		fireworks:  fireworks,
 		heightM:    float32(*heightM),
 		animSpeed:  float32(*animSpeed),
@@ -207,6 +214,7 @@ func main() {
 		spawn := courseSpawns[*startLevel]
 		a.rigPos = mgl32.Vec3{spawn.x, 0, spawn.z}
 		a.rigY = spawn.top
+		a.prevZ = spawn.z
 		a.rigYaw = spawn.yaw
 		a.respawnPos = a.rigPos
 		a.respawnY = a.rigY
@@ -461,6 +469,9 @@ const (
 	// landing out of a glide keeps you moving.
 	glideKeep = 0.7
 	glideDrag = 4.0
+	// A boost ring shoves the player forward and stops the fall for a moment.
+	ringBoost = 14.0
+	ringDrag  = 1.0
 	// Gliding caps the fall speed and lets the player drift faster than a walk
 	// while holding B in the air.
 	glideFallSpeed = 1.5
@@ -751,6 +762,29 @@ func (a *app) noteGlideMove(move mgl32.Vec3, dt float32) {
 	}
 }
 
+// checkRings boosts the player when they fly through a ring this frame. The
+// rings' planes face the course axis, so a Z crossing inside the hoop counts.
+func (a *app) checkRings() {
+	prev, cur := a.prevZ, a.rigPos[2]
+	a.prevZ = cur
+	for _, r := range a.rings {
+		if prev <= r.Center[2] || cur > r.Center[2] {
+			continue
+		}
+		if absf(a.rigPos[0]-r.Center[0]) > r.Radius || absf(a.rigY-r.Center[1]) > r.Radius {
+			continue
+		}
+		a.ringsHit++
+		a.vy = 0
+		yaw := a.facingYaw()
+		dir := mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
+		a.setCarry(dir.Mul(ringBoost), ringDrag)
+		if a.vrDebug {
+			log.Printf("boost ring #%d at (%.1f, %.1f y=%.2f)", a.ringsHit, a.rigPos[0], a.rigPos[2], a.rigY)
+		}
+	}
+}
+
 // gliding reports whether the player is holding glide while airborne and
 // already falling: holding it on the way up must not soften the jump.
 func (a *app) gliding() bool {
@@ -826,6 +860,7 @@ func (a *app) groundAt(x, z, maxTop float32) (float32, bool) {
 // and puts the player back at the start of the current course after a miss.
 func (a *app) updatePhysics(dt float32) {
 	a.stepDash(dt)
+	a.checkRings()
 	if a.grounded {
 		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], a.rigY+stepUp); ok && s >= a.rigY-0.3 {
 			a.rigY = s
@@ -878,6 +913,7 @@ func (a *app) updatePhysics(dt float32) {
 		a.rigY = a.respawnY
 		a.vy = 0
 		a.grounded = true
+		a.prevZ = a.rigPos[2]
 		a.airJumps = 1
 		a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 	}
@@ -936,8 +972,8 @@ func (a *app) checkGoal() {
 }
 
 // courseSpawns[N] is where course N begins. Course 1 starts on the plaza
-// bridge, so only 2-5 are teleport targets.
-var courseSpawns = [6]struct {
+// bridge, so only 2-6 are teleport targets.
+var courseSpawns = [7]struct {
 	x, z, top, yaw float32
 	name           string
 }{
@@ -945,6 +981,7 @@ var courseSpawns = [6]struct {
 	3: {scene.StepsStartX, scene.StepsStartZ, scene.StepsStartTop, 0, "stone steps"},
 	4: {scene.LongJumpStartX, scene.LongJumpStartZ, scene.LongJumpStartTop, math.Pi / 2, "dash course"},
 	5: {scene.GlideStartX, scene.GlideStartZ, scene.GlideStartTop, 0, "glide course"},
+	6: {scene.RingStartX, scene.RingStartZ, scene.RingStartTop, 0, "boost rings"},
 }
 
 // updateWarp moves the player to the next course once the fireworks have had
@@ -959,6 +996,7 @@ func (a *app) updateWarp() {
 	a.rigY = spawn.top
 	a.vy = 0
 	a.grounded = true
+	a.prevZ = a.rigPos[2]
 	a.airJumps = 1
 	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 	// Face along the course, whatever way the headset is turned.

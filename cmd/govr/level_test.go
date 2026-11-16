@@ -112,8 +112,10 @@ func TestEverySlabIsReachableByJumping(t *testing.T) {
 }
 
 func testApp() *app {
+	world := scene.Plaza()
 	return &app{
-		platforms:  scene.Plaza().Platforms,
+		platforms:  world.Platforms,
+		rings:      world.Rings,
 		grounded:   true,
 		respawnPos: mgl32.Vec3{0, 0, scene.RespawnZ},
 	}
@@ -403,19 +405,26 @@ func fourthCourse(t *testing.T) []scene.Platform {
 func fifthCourse(t *testing.T) []scene.Platform {
 	t.Helper()
 	all := scene.Plaza().Platforms
+	first, last := -1, -1
 	for i, p := range all {
-		if p.Level == 4 {
-			var course []scene.Platform
-			for _, c := range all[i+1:] {
-				if !c.Obstacle {
-					course = append(course, c)
-				}
-			}
-			return course
+		if first < 0 && p.Level == 4 {
+			first = i + 1
+		}
+		if p.Level == 5 {
+			last = i
+			break
 		}
 	}
-	t.Fatal("level four has no goal platform")
-	return nil
+	if first < 0 || last < first {
+		t.Fatal("level five layout is incomplete")
+	}
+	var course []scene.Platform
+	for _, p := range all[first : last+1] {
+		if !p.Obstacle {
+			course = append(course, p)
+		}
+	}
+	return course
 }
 
 // jumpAirtime is how long a hop stays above rise metres: a single jump, or a
@@ -632,6 +641,99 @@ func TestGlideKeepsMomentum(t *testing.T) {
 	}
 	if moved := float64(before - a.rigPos[2]); moved < 0.4 {
 		t.Fatalf("slid only %.2fm after the glide, want visible inertia", moved)
+	}
+}
+
+// sixthCourse returns the sixth course: the launch pad and the goal island.
+func sixthCourse(t *testing.T) []scene.Platform {
+	t.Helper()
+	all := scene.Plaza().Platforms
+	first, last := -1, -1
+	for i, p := range all {
+		if first < 0 && p.Level == 5 {
+			first = i + 1
+		}
+		if p.Level == 6 {
+			last = i
+			break
+		}
+	}
+	if first < 0 || last < first {
+		t.Fatal("level six layout is incomplete")
+	}
+	return all[first : last+1]
+}
+
+// TestRingCourseHasHoops checks the last course really is ring-only: a pad, a
+// goal and a descending chain of boost rings.
+func TestRingCourseHasHoops(t *testing.T) {
+	course := sixthCourse(t)
+	if len(course) != 2 {
+		t.Fatalf("level six has %d platforms, want just the pad and the goal", len(course))
+	}
+	rings := scene.Plaza().Rings
+	if len(rings) < 3 {
+		t.Fatalf("level six has %d boost rings, want at least 3", len(rings))
+	}
+	for i := 1; i < len(rings); i++ {
+		if rings[i].Center[2] >= rings[i-1].Center[2] {
+			t.Errorf("ring %d is not further along than ring %d", i, i-1)
+		}
+		if rings[i].Center[1] >= rings[i-1].Center[1] {
+			t.Errorf("ring %d does not sit lower than ring %d", i, i-1)
+		}
+	}
+}
+
+// TestRingsCarryThePlayerToTheGoal jumps off the pad, holds glide and runs
+// forward: every ring has to be threaded and the flight has to end on the goal.
+func TestRingsCarryThePlayerToTheGoal(t *testing.T) {
+	course := sixthCourse(t)
+	pad, goal := course[0], course[1]
+	rings := scene.Plaza().Rings
+
+	a := testApp()
+	a.rigPos = mgl32.Vec3{pad.Center[0], 0, pad.Center[1] - pad.Half[1] + 0.12}
+	a.rigY = pad.Top
+	a.grounded = true
+	a.rigYaw = 0 // forward is -Z
+
+	a.tryJump()
+	a.glideHeld = true
+	dt := float32(1.0 / 120)
+
+	// Steer at the next hoop (then the goal) the way a player would.
+	landed := false
+	for step := 0; step < 3600; step++ {
+		tx, tz := goal.Center[0], goal.Center[1]
+		if a.ringsHit < len(rings) {
+			tx, tz = rings[a.ringsHit].Center[0], rings[a.ringsHit].Center[2]
+		}
+		dx, dz := float64(tx-a.rigPos[0]), float64(tz-a.rigPos[2])
+		l := math.Hypot(dx, dz)
+		ux, uz := float32(dx/l), float32(dz/l)
+		// Face the target so the ring boost points the same way.
+		a.rigYaw = float32(math.Atan2(-float64(ux), -float64(uz)))
+		speed := a.moveSpeed()
+		a.moveRig(mgl32.Vec3{ux * speed * dt, 0, uz * speed * dt})
+		a.updatePhysics(dt)
+		if a.grounded {
+			landed = true
+			break
+		}
+	}
+	if !landed {
+		t.Fatalf("still airborne after 30s: y=%.2f z=%.2f rings=%d/%d",
+			a.rigY, a.rigPos[2], a.ringsHit, len(rings))
+	}
+	if a.ringsHit != len(rings) {
+		t.Fatalf("threaded %d of %d rings: y=%.2f z=%.2f", a.ringsHit, len(rings), a.rigY, a.rigPos[2])
+	}
+	if absf(a.rigY-goal.Top) > 0.02 {
+		t.Fatalf("landed at y=%.2f, want the goal at %.2f", a.rigY, goal.Top)
+	}
+	if absf(a.rigPos[2]-goal.Center[1]) > goal.Half[1]+0.15 {
+		t.Fatalf("landed at z=%.2f, outside the goal at %.2f", a.rigPos[2], goal.Center[1])
 	}
 }
 

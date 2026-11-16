@@ -40,7 +40,7 @@ var levelColors = levelPalette{
 	pad:        [3]float32{0.20, 0.78, 0.74},
 }
 
-func plazaLevel(cx, cz float32) ([]Part, []Platform) {
+func plazaLevel(cx, cz float32) ([]Part, []Platform, []Ring) {
 	stone := levelColors.stone
 	stoneLight := levelColors.stoneLight
 	stoneDark := levelColors.stoneDark
@@ -133,13 +133,15 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform) {
 	platforms = append(platforms, stepsLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 	platforms = append(platforms, longJumpLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 	platforms = append(platforms, glideLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
+	var rings []Ring
+	platforms = append(platforms, ringLevel(&rock, &stoneTrim, &goldTrim, &glow, &rings)...)
 
 	return []Part{
 		rock.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		stoneTrim.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		goldTrim.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		glow.mesh([4]float32{1, 1, 1, 1}, 1.1, false),
-	}, platforms
+	}, platforms, rings
 }
 
 // addGoalIsland builds the gold disc that ends a course: a stone plinth, a

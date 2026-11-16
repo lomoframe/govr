@@ -23,6 +23,13 @@ type Part struct {
 	Unlit bool
 }
 
+// Ring is a boost hoop: the player flies through its plane inside Radius and
+// gets a forward boost. The plane always faces the course axis (Z).
+type Ring struct {
+	Center [3]float32
+	Radius float32
+}
+
 // Platform is a walkable axis-aligned slab top: the player stands on Top when
 // their horizontal position falls inside the rectangle.
 type Platform struct {
@@ -43,13 +50,16 @@ type Platform struct {
 type Scene struct {
 	Parts     []Part
 	Platforms []Platform
-	Name      string
-	SunDir    [3]float32
-	SunColor  [3]float32
-	Ambient   [3]float32
-	FogColor  [3]float32
-	FogNear   float32
-	FogFar    float32
+	// Rings are boost hoops the player flies through; they are triggers, not
+	// collidable geometry.
+	Rings    []Ring
+	Name     string
+	SunDir   [3]float32
+	SunColor [3]float32
+	Ambient  [3]float32
+	FogColor [3]float32
+	FogNear  float32
+	FogFar   float32
 }
 
 type builder struct {
