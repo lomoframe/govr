@@ -26,7 +26,13 @@ const signFontPx = 24
 // addSign plants a signpost at (cx, baseY, cz). The board faces +Z rotated by
 // yaw; lines are drawn top to bottom in the ink colour.
 func addSign(rock, glow *builder, cx, baseY, cz, yaw float32, lines []string) {
-	const boardW, boardH, boardT float32 = 1.25, 0.72, 0.09
+	addSignSized(rock, glow, cx, baseY, cz, yaw, 1.25, 0.72, lines)
+}
+
+// addSignSized is addSign with an explicit board size. The author credit uses a
+// wider board so an e-mail address stays readable.
+func addSignSized(rock, glow *builder, cx, baseY, cz, yaw, boardW, boardH float32, lines []string) {
+	const boardT float32 = 0.09
 	const postH float32 = 1.02
 	boardCY := baseY + postH + boardH/2 - 0.04
 
@@ -52,7 +58,7 @@ func addSign(rock, glow *builder, cx, baseY, cz, yaw float32, lines []string) {
 		return
 	}
 
-	const maxTextW, maxTextH float32 = boardW - 0.14, boardH - 0.12
+	maxTextW, maxTextH := boardW-0.14, boardH-0.12
 	scale := maxTextW / float32(maxW)
 	total := float32(0)
 	for _, l := range lines2 {

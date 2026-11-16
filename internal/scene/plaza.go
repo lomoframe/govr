@@ -21,7 +21,7 @@ func Plaza() *Scene {
 	horizon := [3]float32{0.86, 0.90, 0.94}
 
 	var sky, ground, walls, gates, towers, banners, fountain, lamps builder
-	var valley, foliage, clouds builder
+	var valley, foliage, clouds, timber, lettering builder
 
 	// --- sky shell ----------------------------------------------------------
 	// The horizon is a painted panorama (see panorama.go) wrapped on an inward
@@ -151,6 +151,14 @@ func Plaza() *Scene {
 	scatter(&foliage, 220, 211, addBush)
 	scatter(&foliage, 120, 307, addRock)
 	addClouds(&clouds)
+
+	// Author credit: a board under a tree on the grass below the east gate, where
+	// a player who walks out of that gate lands.
+	const creditX, creditZ float32 = 16.5, -11.5
+	addTree(&foliage, 18.9, -9.4, 90210)
+	addSignSized(&timber, &lettering, creditX, valleyGround(creditX, creditZ), creditZ,
+		signYawTo(creditX, creditZ, 14, -8), 1.9, 0.85,
+		[]string{"作者", "lomoalbert@gmail.com"})
 	// The floor and its props are 40 m below the plaza and up to 350 m out, so
 	// they get their own fog range; the course fog would bleach them to the
 	// horizon colour.
@@ -158,6 +166,10 @@ func Plaza() *Scene {
 	valleyPart.FogNear, valleyPart.FogFar = 120, 380
 	foliagePart := foliage.mesh([4]float32{1, 1, 1, 1}, 0, false)
 	foliagePart.FogNear, foliagePart.FogFar = 120, 380
+	timberPart := timber.mesh([4]float32{1, 1, 1, 1}, 0, false)
+	timberPart.FogNear, timberPart.FogFar = 120, 380
+	letteringPart := lettering.mesh([4]float32{1, 1, 1, 1}, 1.1, false)
+	letteringPart.FogNear, letteringPart.FogFar = 120, 380
 	skyPart := sky.mesh([4]float32{1, 1, 1, 1}, 0, true)
 	skyPart.Panorama = true
 
@@ -168,6 +180,8 @@ func Plaza() *Scene {
 			skyPart,
 			valleyPart,
 			foliagePart,
+			timberPart,
+			letteringPart,
 			clouds.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			ground.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			walls.mesh([4]float32{1, 1, 1, 1}, 0, false),
