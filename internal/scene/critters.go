@@ -112,3 +112,40 @@ func SquirrelMesh() Critter {
 		Pivot: [3]float32{px, py, pz},
 	}
 }
+
+// RabbitMesh builds a rabbit: a long low body, a small head with two upright
+// ears and a bob tail. It hops rather than walks, which the runtime drives.
+func RabbitMesh() Critter {
+	var body, head builder
+	fur := [3]float32{0.72, 0.63, 0.54}
+	light := [3]float32{0.86, 0.80, 0.72}
+	dark := [3]float32{0.30, 0.24, 0.20}
+
+	for _, lx := range []float32{-0.09, 0.09} {
+		for _, lz := range []float32{-0.10, 0.16} {
+			body.box([3]float32{lx, 0.08, lz}, [3]float32{0.06, 0.16, 0.06}, 0, fur)
+		}
+	}
+	body.sphere(0, 0.21, 0.14, 0.15, 3, 6, false, func(float32) [3]float32 { return fur })
+	body.sphere(0, 0.23, -0.02, 0.16, 4, 6, false, func(float32) [3]float32 { return fur })
+	body.sphere(0, 0.18, -0.02, 0.12, 3, 6, false, func(float32) [3]float32 { return light })
+	body.sphere(0, 0.24, 0.30, 0.07, 2, 4, false, func(float32) [3]float32 { return light })
+
+	const px, py, pz = 0, 0.30, -0.14
+	head.sphere(0, 0.0, -0.06, 0.11, 3, 6, false, func(float32) [3]float32 { return fur })
+	head.sphere(0, -0.03, -0.15, 0.06, 2, 5, false, func(float32) [3]float32 { return light })
+	head.sphere(0, -0.02, -0.19, 0.025, 2, 4, false, func(float32) [3]float32 { return dark })
+	// Ears: two long blades standing up, the thing that says "rabbit".
+	for _, side := range []float32{-1, 1} {
+		head.box([3]float32{side * 0.06, 0.20, -0.02}, [3]float32{0.055, 0.34, 0.05}, 0, fur)
+		head.box([3]float32{side * 0.06, 0.20, -0.045}, [3]float32{0.03, 0.28, 0.02}, 0, light)
+	}
+	head.shift(px, py, pz)
+
+	return Critter{
+		Name:  "rabbit",
+		Body:  body.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		Head:  head.mesh([4]float32{1, 1, 1, 1}, 0, false),
+		Pivot: [3]float32{px, py, pz},
+	}
+}

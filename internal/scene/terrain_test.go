@@ -17,9 +17,10 @@ func TestValleyStaysClearOfThePlaza(t *testing.T) {
 		}
 		found++
 		for _, v := range p.Vertices {
-			// Trees on the raised rim are the tallest thing down there, so the
-			// floor plus props still has to stay clear of the plaza at y=0.
-			if v.Pos[1] > -10 {
+			// The landscape must stay under the plaza, but the same batch carries
+			// sky scenery (hot-air balloons), so only the band around the plaza
+			// floor is forbidden: nothing may sit between the ground and the air.
+			if v.Pos[1] > -10 && v.Pos[1] < 20 {
 				t.Fatalf("valley vertex at y=%.2f is too close to the plaza floor", v.Pos[1])
 			}
 		}
@@ -60,6 +61,24 @@ func absf32(x float32) float32 {
 		return -x
 	}
 	return x
+}
+
+// TestCampsSitOnTheMeadow keeps every camp on walkable ground and well apart from
+// the others, so no two of them read as one site.
+func TestCampsSitOnTheMeadow(t *testing.T) {
+	if len(campSites) < 3 {
+		t.Fatalf("only %d camps", len(campSites))
+	}
+	for i, c := range campSites {
+		if _, ok := ValleyTop(c[0], c[1]); !ok {
+			t.Fatalf("camp %d at %v is off the valley floor", i, c)
+		}
+		for j := 0; j < i; j++ {
+			if d := hypotf(c[0]-campSites[j][0], c[1]-campSites[j][1]); d < 25 {
+				t.Fatalf("camps %d and %d are only %.1f m apart", j, i, d)
+			}
+		}
+	}
 }
 
 // TestValleyPathFollowsTheGround makes sure the trail is drawn on the hills it

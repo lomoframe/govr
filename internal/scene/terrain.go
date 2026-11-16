@@ -124,8 +124,8 @@ func scatter(b *builder, count, seed int, place func(*builder, float32, float32,
 		if pathDist(x, z) < 3.5 {
 			continue
 		}
-		if hypotf(x-campX, z-campZ) < 8 {
-			continue // leave the tent camp clear
+		if nearCamp(x, z, 9) {
+			continue // leave the camps clear
 		}
 		place(b, x, z, i)
 		placed++
@@ -174,12 +174,13 @@ func addRock(b *builder, x, z float32, seed int) {
 func lakeWaterY() float32 { return valleyY - lakeWaterDrop }
 func lakeWaterR() float32 { return lakeDipR * (1 - lakeWaterDrop/lakeDepth) }
 
-// campX / campZ is the little tent camp on the grass east of the plaza, beside
-// the footpath and the author's sign.
-const (
-	campX float32 = 33
-	campZ float32 = -22
-)
+// campSites are the camps on the meadow. Each one gets its own mix of tents and
+// props, so they read as places different people stopped at.
+var campSites = [][2]float32{
+	{33, -22}, // east of the plaza, beside the footpath and the author's sign
+	{58, 44},  // south-east, out across the meadow
+	{-44, 30}, // south-west
+}
 
 // tentTrims are the accent colours of the tents: cloth is warm canvas, the trim
 // is what makes each one read at a distance.
@@ -190,14 +191,424 @@ var tentTrims = [4][3]float32{
 	{0.34, 0.42, 0.30},
 }
 
-// addCamp pitches a few tents in a loose ring around a campfire, each turned a
-// different way.
-func addCamp(b, fire *builder) {
-	addTent(b, campX, campZ, 0.35, 0, 3)
-	addTent(b, campX+4.2, campZ+1.4, 2.1, 1, 1)
-	addTent(b, campX+2.0, campZ+4.6, -0.9, 2, 2)
-	addTent(b, campX-3.1, campZ+2.2, 1.2, 0, 0)
-	addCampfire(b, fire, campX+0.9, campZ+2.4)
+// nearCamp reports whether (x, z) is inside one of the camps.
+func nearCamp(x, z, radius float32) bool {
+	for _, c := range campSites {
+		if hypotf(x-c[0], z-c[1]) < radius {
+			return true
+		}
+	}
+	return false
+}
+
+// addCamps builds every camp site, each with a different seed so the tent count,
+// the tent styles and which props show up all vary.
+func addCamps(b, fire *builder) {
+	for i, site := range campSites {
+		addCampAt(b, fire, site[0], site[1], 311+i*97)
+	}
+}
+
+// addCampAt builds one camp: three or four tents in a ring, a campfire in the
+// middle and a seeded pick of clothesline, motorcycle, cart and lanterns around
+// the outside.
+func addCampAt(b, fire *builder, x, z float32, seed int) {
+	tents := 3
+	if hash01(seed*3+1) > 0.45 {
+		tents = 4
+	}
+	const ring float32 = 3.9
+	for i := 0; i < tents; i++ {
+		a := 2*math.Pi*float64(i)/float64(tents) + 0.5*float64(hash01(seed*7+i))
+		tx := x + sinf(float32(a))*ring
+		tz := z + cosf(float32(a))*ring
+		kind := int(hash01(seed*11+i) * 3)
+		if kind > 2 {
+			kind = 2
+		}
+		addTent(b, tx, tz, float32(a), kind, seed*13+i)
+	}
+	addCampfire(b, fire, x, z+0.2)
+
+	// Props sit outside the tent ring, one per slot, picked per camp.
+	slot := func(k int, radius float32) (float32, float32) {
+		a := 2*math.Pi*float64(k)/7.0 + 0.35*float64(hash01(seed*17+k))
+		return x + sinf(float32(a))*radius, z + cosf(float32(a))*radius
+	}
+	if px, pz := slot(0, 6.2); hash01(seed*19+1) < 0.85 {
+		addClothesline(b, px, pz, float32(hash01(seed*23+2))*math.Pi)
+	}
+	if px, pz := slot(1, 5.8); hash01(seed*29+3) < 0.65 {
+		addMotorcycle(b, fire, px, pz, float32(hash01(seed*31+1))*2*math.Pi)
+	}
+	if px, pz := slot(2, 5.6); hash01(seed*37+5) < 0.65 {
+		addCart(b, px, pz, float32(hash01(seed*41+2))*2*math.Pi)
+	}
+	lanterns := 1 + int(hash01(seed*43+7)*2)
+	for i := 0; i < lanterns; i++ {
+		px, pz := slot(3+i, 5.0)
+		addCampLantern(b, fire, px, pz)
+	}
+	if px, pz := slot(5, 3.0); hash01(seed*47+9) < 0.9 {
+		addWoodpile(b, px, pz, float32(hash01(seed*53+4))*math.Pi)
+	}
+	if px, pz := slot(6, 4.6); hash01(seed*59+6) < 0.8 {
+		addBarrel(b, px, pz)
+	}
+	if px, pz := slot(4, 5.2); hash01(seed*61+8) < 0.7 {
+		addCampTable(b, px, pz, float32(hash01(seed*67+3))*math.Pi)
+	}
+	if hash01(seed*71+2) < 0.9 {
+		addPotStand(b, fire, x+2.2, z-2.4)
+	}
+	if px, pz := slot(2, 4.4); hash01(seed*73+4) < 0.75 {
+		addBench(b, px, pz, float32(hash01(seed*79+1))*math.Pi)
+	}
+}
+
+// addPotStand sets a cooking pot on three stones over a small fire.
+func addPotStand(b, fire *builder, x, z float32) {
+	base := valleyGround(x, z)
+	stone := [3]float32{0.44, 0.43, 0.41}
+	for i := 0; i < 3; i++ {
+		a := 2 * math.Pi * float64(i) / 3
+		sx := x + sinf(float32(a))*0.34
+		sz := z + cosf(float32(a))*0.34
+		b.sphere(sx, base+0.12, sz, 0.18, 3, 5, false, func(float32) [3]float32 { return stone })
+	}
+	b.cylinder([3]float32{x, base + 0.36, z}, 0.26, 0.26, 10, [3]float32{0.24, 0.24, 0.26})
+	b.cylinder([3]float32{x, base + 0.50, z}, 0.27, 0.04, 10, [3]float32{0.32, 0.32, 0.34})
+	fire.cone(x, base+0.12, z, 0.2, 0.34, 5, [3]float32{0.95, 0.5, 0.16})
+}
+
+// addBench puts a plain bench with a back rail beside the fire.
+func addBench(b *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	at := func(lx, ly, lz float32) [3]float32 {
+		o := rotateY([3]float32{lx, ly, lz}, yaw)
+		return [3]float32{x + o[0], base + o[1], z + o[2]}
+	}
+	wood := [3]float32{0.46, 0.32, 0.20}
+	dark := [3]float32{0.32, 0.22, 0.14}
+	b.box(at(0, 0.42, 0), [3]float32{1.6, 0.09, 0.42}, yaw, wood)
+	for _, sx := range []float32{-1, 1} {
+		for _, sz := range []float32{-1, 1} {
+			b.box(at(sx*0.68, 0.21, sz*0.14), [3]float32{0.08, 0.42, 0.08}, yaw, dark)
+		}
+	}
+	b.box(at(0, 0.72, 0.2), [3]float32{1.6, 0.1, 0.07}, yaw, wood)
+	for _, sx := range []float32{-1, 1} {
+		b.box(at(sx*0.68, 0.58, 0.2), [3]float32{0.07, 0.3, 0.07}, yaw, dark)
+	}
+}
+
+// addCreek runs a small stream away from the lake, with stones along the banks.
+func addCreek(b *builder) {
+	pts := [][2]float32{{-30, -42}, {-16, -44}, {-2, -46}, {12, -44}, {26, -40}, {40, -34}}
+	water := [3]float32{0.30, 0.52, 0.60}
+	const half float32 = 1.1
+	for i := 1; i < len(pts); i++ {
+		a, c := pts[i-1], pts[i]
+		dx, dz := c[0]-a[0], c[1]-a[1]
+		l := hypotf(dx, dz)
+		if l == 0 {
+			continue
+		}
+		px, pz := -dz/l*half, dx/l*half
+		at := func(x, z float32) [3]float32 {
+			return [3]float32{x, valleyGround(x, z) + 0.04, z}
+		}
+		tentQuad(b, at(a[0]-px, a[1]-pz), at(a[0]+px, a[1]+pz),
+			at(c[0]+px, c[1]+pz), at(c[0]-px, c[1]-pz), water)
+		// A few stones on each bank.
+		for k := 0; k < 3; k++ {
+			t := (float32(k) + 0.5) / 3
+			for _, side := range []float32{-1, 1} {
+				sx := a[0] + dx*t + px*side*1.5
+				sz := a[1] + dz*t + pz*side*1.5
+				r := 0.18 + 0.16*hash01(i*17+k+int(side+2)*7)
+				b.sphere(sx, valleyGround(sx, sz)+r*0.4, sz, r, 3, 5, false,
+					func(float32) [3]float32 { return [3]float32{0.5, 0.49, 0.46} })
+			}
+		}
+	}
+}
+
+// addFence runs a post-and-rail fence alongside part of the footpath.
+func addFence(b *builder) {
+	wood := [3]float32{0.46, 0.33, 0.20}
+	dark := [3]float32{0.32, 0.23, 0.14}
+	from := [2]float32{18, -16}
+	to := [2]float32{46, 2}
+	dx, dz := to[0]-from[0], to[1]-from[1]
+	l := hypotf(dx, dz)
+	yaw := float32(math.Atan2(float64(dx), float64(dz)))
+	const offset float32 = 3.2
+	px, pz := -dz/l*offset, dx/l*offset
+	const posts = 10
+	for i := 0; i <= posts; i++ {
+		t := float32(i) / posts
+		x := from[0] + dx*t + px
+		z := from[1] + dz*t + pz
+		base := valleyGround(x, z)
+		b.box([3]float32{x, base + 0.6, z}, [3]float32{0.12, 1.2, 0.12}, 0, dark)
+		if i == 0 {
+			continue
+		}
+		tx := from[0] + dx*(t-1/float32(posts)) + px
+		tz := from[1] + dz*(t-1/float32(posts)) + pz
+		segLen := l / posts
+		for _, h := range []float32{0.55, 0.95} {
+			b.box([3]float32{(x + tx) / 2, valleyGround((x+tx)/2, (z+tz)/2) + h, (z + tz) / 2},
+				[3]float32{0.07, 0.09, segLen + 0.1}, yaw, wood)
+		}
+	}
+}
+
+// addBalloons floats a few hot-air balloons over the valley.
+func addBalloons(b *builder) {
+	type balloon struct{ x, z, y, r float32 }
+	for i, bl := range []balloon{
+		{70, 10, 64, 5.2},
+		{-20, 84, 72, 6.0},
+		{108, -60, 58, 4.6},
+	} {
+		colors := [][3]float32{
+			{0.86, 0.36, 0.30}, {0.32, 0.48, 0.74}, {0.92, 0.76, 0.30},
+		}
+		cloth := colors[i%len(colors)]
+		b.sphere(bl.x, bl.y+bl.r, bl.z, bl.r, 5, 9, false,
+			func(t float32) [3]float32 { return lerp3(cloth, [3]float32{0.95, 0.93, 0.88}, 0.25+0.5*t) })
+		b.cone(bl.x, bl.y+bl.r*0.15, bl.z, bl.r*0.42, bl.r*0.5, 8, shade(cloth, 0.85))
+		basket := [3]float32{0.68, 0.52, 0.34}
+		b.box([3]float32{bl.x, bl.y - 2.6, bl.z}, [3]float32{1.3, 0.9, 1.3}, 0, basket)
+		for _, sx := range []float32{-1, 1} {
+			for _, sz := range []float32{-1, 1} {
+				b.box([3]float32{bl.x + sx*0.5, bl.y - 1.2, bl.z + sz*0.5},
+					[3]float32{0.05, 2.1, 0.05}, 0, basket)
+			}
+		}
+	}
+}
+
+// addWindmill builds a stone tower with four sails.
+func addWindmill(b *builder, x, z float32) {
+	base := valleyGround(x, z)
+	stone := [3]float32{0.80, 0.78, 0.72}
+	roof := [3]float32{0.46, 0.28, 0.20}
+	b.cylinder([3]float32{x, base + 3.2, z}, 2.0, 6.4, 12, stone)
+	b.cone(x, base+6.4, z, 2.3, 2.0, 12, roof)
+	// Sails on the south face, built from thin quads so they read as cloth.
+	const hubY, hubZ float32 = 4.6, -2.2
+	b.sphere(x, base+hubY, z+hubZ, 0.35, 3, 6, false,
+		func(float32) [3]float32 { return [3]float32{0.34, 0.26, 0.18} })
+	sail := [3]float32{0.90, 0.88, 0.82}
+	for i := 0; i < 4; i++ {
+		a := math.Pi/2*float64(i) + 0.2
+		c, s := float32(math.Cos(a)), float32(math.Sin(a))
+		arm := [3]float32{x + c*3.0, base + hubY + s*3.0, z + hubZ}
+		tentQuad(b, [3]float32{x + c*0.4, base + hubY + s*0.4, z + hubZ},
+			[3]float32{x + c*3.0, base + hubY + s*3.0, z + hubZ},
+			[3]float32{arm[0] - s*0.9, arm[1] + c*0.9, arm[2]},
+			[3]float32{x + c*0.4 - s*0.9, base + hubY + s*0.4 + c*0.9, z + hubZ}, sail)
+	}
+}
+
+// addWoodpile stacks split logs beside the fire.
+func addWoodpile(b *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	at := func(lx, ly, lz float32) [3]float32 {
+		o := rotateY([3]float32{lx, ly, lz}, yaw)
+		return [3]float32{x + o[0], base + o[1], z + o[2]}
+	}
+	bark := [3]float32{0.40, 0.28, 0.17}
+	cut := [3]float32{0.72, 0.58, 0.38}
+	// Two rows of three logs, plus one resting on top.
+	for row := 0; row < 2; row++ {
+		for i := 0; i < 3; i++ {
+			y := 0.14 + float32(row)*0.26
+			lx := float32(i-1) * 0.28
+			b.box(at(lx, y, 0), [3]float32{0.24, 0.24, 0.95}, yaw, bark)
+			b.box(at(lx, y, 0.49), [3]float32{0.2, 0.2, 0.03}, yaw, cut)
+		}
+	}
+	b.box(at(0, 0.68, 0), [3]float32{0.24, 0.24, 0.95}, yaw, bark)
+	b.box(at(0, 0.68, 0.49), [3]float32{0.2, 0.2, 0.03}, yaw, cut)
+}
+
+// addBarrel plants a hooped water barrel.
+func addBarrel(b *builder, x, z float32) {
+	base := valleyGround(x, z)
+	stave := [3]float32{0.46, 0.33, 0.20}
+	hoop := [3]float32{0.28, 0.27, 0.26}
+	b.cylinder([3]float32{x, base + 0.3, z}, 0.32, 0.6, 10, stave)
+	for _, y := range []float32{0.12, 0.48} {
+		b.cylinder([3]float32{x, base + y, z}, 0.34, 0.06, 10, hoop)
+	}
+	b.disc(x, base+0.6, z, 0.3, 10, [3]float32{0.22, 0.34, 0.42})
+}
+
+// addCampTable sets out a rough table with two stools.
+func addCampTable(b *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	at := func(lx, ly, lz float32) [3]float32 {
+		o := rotateY([3]float32{lx, ly, lz}, yaw)
+		return [3]float32{x + o[0], base + o[1], z + o[2]}
+	}
+	wood := [3]float32{0.46, 0.32, 0.20}
+	woodDark := [3]float32{0.32, 0.22, 0.14}
+	b.box(at(0, 0.72, 0), [3]float32{1.5, 0.1, 0.85}, yaw, wood)
+	for _, sx := range []float32{-1, 1} {
+		for _, sz := range []float32{-1, 1} {
+			b.box(at(sx*0.62, 0.35, sz*0.32), [3]float32{0.09, 0.7, 0.09}, yaw, woodDark)
+		}
+	}
+	for _, side := range []float32{-1, 1} {
+		b.box(at(side*1.15, 0.24, 0), [3]float32{0.34, 0.08, 0.34}, yaw, wood)
+		for _, sx := range []float32{-1, 1} {
+			for _, sz := range []float32{-1, 1} {
+				b.box(at(side*1.15+sx*0.12, 0.11, sz*0.12), [3]float32{0.06, 0.24, 0.06}, yaw, woodDark)
+			}
+		}
+	}
+}
+
+// addFlowers scatters small flower tufts over the open meadow.
+func addFlowers(b *builder) {
+	petals := [5][3]float32{
+		{0.95, 0.93, 0.86}, {0.94, 0.80, 0.28}, {0.86, 0.52, 0.62},
+		{0.62, 0.66, 0.92}, {0.78, 0.58, 0.86},
+	}
+	stem := [3]float32{0.34, 0.50, 0.24}
+	for i, placed := 0, 0; placed < 140 && i < 900; i++ {
+		x := (hash01(i*3+41)*2 - 1) * 130
+		z := (hash01(i*5+53)*2 - 1) * 130
+		if !ValleySpotFree(x, z, 2) {
+			continue
+		}
+		col := petals[i%len(petals)]
+		for k := 0; k < 4; k++ {
+			fx := x + (hash01(i*7+k)-0.5)*1.1
+			fz := z + (hash01(i*11+k)-0.5)*1.1
+			fy := valleyGround(fx, fz)
+			h := 0.18 + 0.12*hash01(i*13+k)
+			b.cone(fx, fy, fz, 0.02, h, 3, stem)
+			b.sphere(fx, fy+h+0.04, fz, 0.055, 2, 4, false,
+				func(float32) [3]float32 { return col })
+		}
+		placed++
+	}
+}
+
+// addWheel builds a vertical wheel whose axle runs along the local X axis.
+func addWheel(b *builder, cx, cy, cz, radius, width, yaw float32, color [3]float32) {
+	const seg = 12
+	ring := func(a float64, side float32) [3]float32 {
+		o := rotateY([3]float32{side * width / 2, float32(math.Cos(a)) * radius, float32(math.Sin(a)) * radius}, yaw)
+		return [3]float32{cx + o[0], cy + o[1], cz + o[2]}
+	}
+	hub := func(side float32) [3]float32 {
+		o := rotateY([3]float32{side * width / 2, 0, 0}, yaw)
+		return [3]float32{cx + o[0], cy + o[1], cz + o[2]}
+	}
+	tread := shade(color, 0.72)
+	for i := 0; i < seg; i++ {
+		a0 := 2 * math.Pi * float64(i) / seg
+		a1 := 2 * math.Pi * float64(i+1) / seg
+		tentQuad(b, ring(a0, 1), ring(a1, 1), ring(a1, -1), ring(a0, -1), tread)
+		tentTri(b, hub(1), ring(a0, 1), ring(a1, 1), color)
+		tentTri(b, hub(-1), ring(a0, -1), ring(a1, -1), color)
+	}
+}
+
+// addClothesline hangs a rope between two posts with a few cloths on it.
+func addClothesline(b *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	at := func(lx, ly, lz float32) [3]float32 {
+		o := rotateY([3]float32{lx, ly, lz}, yaw)
+		return [3]float32{x + o[0], base + o[1], z + o[2]}
+	}
+	wood := [3]float32{0.36, 0.26, 0.16}
+	rope := [3]float32{0.72, 0.68, 0.58}
+	cloths := [3][3]float32{
+		{0.78, 0.36, 0.32}, {0.34, 0.48, 0.58}, {0.88, 0.82, 0.70},
+	}
+	for _, side := range []float32{-1, 1} {
+		b.box(at(side*1.75, 0.95, 0), [3]float32{0.11, 1.9, 0.11}, yaw, wood)
+	}
+	b.box(at(0, 1.82, 0), [3]float32{3.5, 0.035, 0.035}, yaw, rope)
+	for i, x0 := range []float32{-1.0, 0.0, 0.95} {
+		c := cloths[i%len(cloths)]
+		// Hanging cloth: a double-sided quad in the plane of the rope.
+		tentQuad(b, at(x0-0.28, 1.78, 0), at(x0+0.28, 1.78, 0),
+			at(x0+0.28, 1.20, 0), at(x0-0.28, 1.20, 0), c)
+	}
+}
+
+// addMotorcycle parks a low-poly bike: two wheels, a tank, a seat and a lamp.
+func addMotorcycle(b, fire *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	at := func(lx, ly, lz float32) [3]float32 {
+		o := rotateY([3]float32{lx, ly, lz}, yaw)
+		return [3]float32{x + o[0], base + o[1], z + o[2]}
+	}
+	rubber := [3]float32{0.14, 0.14, 0.16}
+	body := [3]float32{0.62, 0.18, 0.16}
+	steel := [3]float32{0.55, 0.56, 0.58}
+	seat := [3]float32{0.22, 0.18, 0.16}
+
+	// Wheels sit with their axle across the bike, so the wheel plane runs along Z.
+	for _, z0 := range []float32{-0.72, 0.72} {
+		w := at(0, 0.35, z0)
+		addWheel(b, w[0], w[1], w[2], 0.35, 0.12, yaw, rubber)
+	}
+	b.box(at(0, 0.72, -0.05), [3]float32{0.34, 0.26, 0.62}, yaw, body)
+	b.box(at(0, 0.66, 0.42), [3]float32{0.30, 0.12, 0.55}, yaw, seat)
+	b.box(at(0, 0.92, -0.58), [3]float32{0.72, 0.06, 0.06}, yaw, steel)
+	for _, side := range []float32{-1, 1} {
+		b.box(at(side*0.16, 0.66, -0.62), [3]float32{0.06, 0.62, 0.06}, yaw, steel)
+	}
+	b.box(at(0.2, 0.36, 0.42), [3]float32{0.05, 0.5, 0.05}, yaw, steel) // kickstand
+	// Head lamp goes in the emissive batch.
+	lamp := at(0, 0.9, -0.74)
+	fire.sphere(lamp[0], lamp[1], lamp[2], 0.1, 3, 5, false,
+		func(float32) [3]float32 { return [3]float32{1.0, 0.92, 0.62} })
+}
+
+// addCart parks a two-wheeled hand cart with a couple of crates in it.
+func addCart(b *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	at := func(lx, ly, lz float32) [3]float32 {
+		o := rotateY([3]float32{lx, ly, lz}, yaw)
+		return [3]float32{x + o[0], base + o[1], z + o[2]}
+	}
+	wood := [3]float32{0.44, 0.31, 0.19}
+	woodDark := [3]float32{0.30, 0.21, 0.13}
+	for _, side := range []float32{-1, 1} {
+		w := at(side*0.72, 0.42, 0.25)
+		addWheel(b, w[0], w[1], w[2], 0.42, 0.1, yaw, woodDark)
+	}
+	b.box(at(0, 0.62, 0.25), [3]float32{1.35, 0.14, 1.9}, yaw, wood)
+	for _, side := range []float32{-1, 1} {
+		b.box(at(side*0.66, 0.80, 0.25), [3]float32{0.08, 0.3, 1.9}, yaw, wood)
+	}
+	b.box(at(0, 0.80, 1.16), [3]float32{1.35, 0.3, 0.08}, yaw, wood)
+	for _, side := range []float32{-1, 1} {
+		b.box(at(side*0.4, 0.58, -0.95), [3]float32{0.07, 0.07, 1.0}, yaw, woodDark) // shafts
+	}
+	b.box(at(-0.25, 0.86, 0.2), [3]float32{0.5, 0.42, 0.5}, yaw, [3]float32{0.55, 0.44, 0.26})
+	b.box(at(0.3, 0.82, 0.55), [3]float32{0.42, 0.34, 0.42}, yaw, [3]float32{0.48, 0.40, 0.24})
+}
+
+// addCampLantern plants a post with a warm lamp on top. The glow goes into the
+// emissive batch, the post stays lit.
+func addCampLantern(b, fire *builder, x, z float32) {
+	base := valleyGround(x, z)
+	b.box([3]float32{x, base + 0.62, z}, [3]float32{0.09, 1.24, 0.09}, 0, [3]float32{0.30, 0.22, 0.14})
+	b.box([3]float32{x, base + 1.26, z}, [3]float32{0.26, 0.05, 0.26}, 0, [3]float32{0.30, 0.22, 0.14})
+	fire.box([3]float32{x, base + 1.40, z}, [3]float32{0.18, 0.24, 0.18}, 0, [3]float32{1.0, 0.86, 0.52})
+	fire.sphere(x, base+1.40, z, 0.13, 3, 5, false,
+		func(float32) [3]float32 { return [3]float32{1.0, 0.90, 0.60} })
 }
 
 // addCampfire builds the stone ring, the crossed logs and the flames. Flames go
@@ -234,7 +645,7 @@ func ValleySpotFree(x, z, margin float32) bool {
 	if pathDist(x, z) < 3.5 {
 		return false
 	}
-	if hypotf(x-campX, z-campZ) < 8+margin {
+	if nearCamp(x, z, 8+margin) {
 		return false
 	}
 	return true

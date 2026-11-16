@@ -150,7 +150,12 @@ func Plaza() *Scene {
 	scatter(&foliage, 350, 101, addTree)
 	scatter(&foliage, 220, 211, addBush)
 	scatter(&foliage, 120, 307, addRock)
-	addCamp(&foliage, &fire)
+	addCamps(&foliage, &fire)
+	addFlowers(&foliage)
+	addCreek(&foliage)
+	addFence(&foliage)
+	addBalloons(&foliage)
+	addWindmill(&foliage, -96, 66)
 	addLakeGrass(&foliage)
 	addClouds(&clouds)
 
