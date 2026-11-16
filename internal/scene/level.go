@@ -24,13 +24,27 @@ const (
 	GoalHalf = 2.6
 )
 
+// levelPalette is shared by the sky courses so the bridge, the slabs and the
+// trampolines all read as parts of the same world.
+type levelPalette struct {
+	stone, stoneLight, stoneDark, gold, iron, flame, pad [3]float32
+}
+
+var levelColors = levelPalette{
+	stone:      [3]float32{0.80, 0.77, 0.70},
+	stoneLight: [3]float32{0.86, 0.83, 0.76},
+	stoneDark:  [3]float32{0.52, 0.49, 0.45},
+	gold:       [3]float32{0.82, 0.64, 0.28},
+	iron:       [3]float32{0.14, 0.14, 0.16},
+	flame:      [3]float32{1.0, 0.72, 0.28},
+	pad:        [3]float32{0.20, 0.78, 0.74},
+}
+
 func plazaLevel(cx, cz float32) ([]Part, []Platform) {
-	stone := [3]float32{0.80, 0.77, 0.70}
-	stoneLight := [3]float32{0.86, 0.83, 0.76}
-	stoneDark := [3]float32{0.52, 0.49, 0.45}
-	gold := [3]float32{0.82, 0.64, 0.28}
-	iron := [3]float32{0.14, 0.14, 0.16}
-	flame := [3]float32{1.0, 0.72, 0.28}
+	stone := levelColors.stone
+	stoneLight := levelColors.stoneLight
+	stoneDark := levelColors.stoneDark
+	gold := levelColors.gold
 
 	var rock, stoneTrim, goldTrim, glow builder
 	var platforms []Platform
@@ -106,34 +120,16 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform) {
 
 	// --- goal platform ------------------------------------------------------
 	goalZ := float32(GoalZ)
-	stoneTrim.cylinder([3]float32{GoalX, GoalTop - 0.35, goalZ}, 2.85, 0.7, 20, stoneLight)
-	rock.cylinder([3]float32{GoalX, GoalTop - 1.2, goalZ}, 1.9, 1.0, 16, stoneDark)
-	rock.cone(GoalX, GoalTop-3.6, goalZ, 1.5, 2.1, 8, stoneDark)
-	goldTrim.cylinder([3]float32{GoalX, GoalTop + 0.01, goalZ}, 2.92, 0.1, 20, gold)
-	// Cylinder caps face down in this builder, so the walking surface needs an
-	// explicit upward disc.
-	goldTrim.disc(GoalX, GoalTop+0.02, goalZ, 2.85, 20, gold)
-
-	// Four braziers and a central beacon: landing here starts the show.
-	for _, deg := range []float64{45, 135, 225, 315} {
-		a := deg * math.Pi / 180
-		fx := GoalX + float32(math.Cos(a))*2.1
-		fz := goalZ + float32(math.Sin(a))*2.1
-		stoneTrim.cylinder([3]float32{fx, GoalTop + 0.6, fz}, 0.14, 1.2, 6, iron)
-		glow.cone(fx, GoalTop+1.2, fz, 0.3, 0.55, 6, flame)
-	}
-	stoneTrim.cylinder([3]float32{GoalX, GoalTop + 0.6, goalZ}, 0.5, 1.2, 12, stone)
-	goldTrim.sphere(GoalX, GoalTop+1.55, goalZ, 0.32, 4, 8, false,
-		func(float32) [3]float32 { return gold })
-	glow.sphere(GoalX, GoalTop+1.55, goalZ, 0.42, 4, 8, false,
-		func(float32) [3]float32 { return flame })
+	addGoalIsland(&rock, &stoneTrim, &goldTrim, &glow, GoalX, GoalTop, goalZ)
 
 	platforms = append(platforms, Platform{
 		Center: [2]float32{GoalX, goalZ},
 		Half:   [2]float32{GoalHalf, GoalHalf},
 		Top:    GoalTop,
-		Goal:   true,
+		Level:  1,
 	})
+
+	platforms = append(platforms, trampolineLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 
 	return []Part{
 		rock.mesh([4]float32{1, 1, 1, 1}, 0, false),
@@ -141,4 +137,31 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform) {
 		goldTrim.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		glow.mesh([4]float32{1, 1, 1, 1}, 1.1, false),
 	}, platforms
+}
+
+// addGoalIsland builds the gold disc that ends a course: a stone plinth, a
+// glowing gold walking surface, four braziers and a central beacon.
+func addGoalIsland(rock, stoneTrim, goldTrim, glow *builder, cx, top, cz float32) {
+	c := levelColors
+	stoneTrim.cylinder([3]float32{cx, top - 0.35, cz}, 2.85, 0.7, 20, c.stoneLight)
+	rock.cylinder([3]float32{cx, top - 1.2, cz}, 1.9, 1.0, 16, c.stoneDark)
+	rock.cone(cx, top-3.6, cz, 1.5, 2.1, 8, c.stoneDark)
+	goldTrim.cylinder([3]float32{cx, top + 0.01, cz}, 2.92, 0.1, 20, c.gold)
+	// Cylinder caps face down in this builder, so the walking surface needs an
+	// explicit upward disc.
+	goldTrim.disc(cx, top+0.02, cz, 2.85, 20, c.gold)
+
+	// Landing here starts the show.
+	for _, deg := range []float64{45, 135, 225, 315} {
+		a := deg * math.Pi / 180
+		fx := cx + float32(math.Cos(a))*2.1
+		fz := cz + float32(math.Sin(a))*2.1
+		stoneTrim.cylinder([3]float32{fx, top + 0.6, fz}, 0.14, 1.2, 6, c.iron)
+		glow.cone(fx, top+1.2, fz, 0.3, 0.55, 6, c.flame)
+	}
+	stoneTrim.cylinder([3]float32{cx, top + 0.6, cz}, 0.5, 1.2, 12, c.stone)
+	goldTrim.sphere(cx, top+1.55, cz, 0.32, 4, 8, false,
+		func(float32) [3]float32 { return c.gold })
+	glow.sphere(cx, top+1.55, cz, 0.42, 4, 8, false,
+		func(float32) [3]float32 { return c.flame })
 }

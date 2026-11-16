@@ -9,11 +9,27 @@ import (
 	"govr/internal/scene"
 )
 
+// levelOnePlatforms returns the sky-bridge course: the bridge, the floating
+// slabs and the goal disc that ends it. The trampoline course that follows is
+// left out so the level-one hop tests only see their own course.
+func levelOnePlatforms(t *testing.T) []scene.Platform {
+	t.Helper()
+	var out []scene.Platform
+	for _, p := range scene.Plaza().Platforms {
+		out = append(out, p)
+		if p.Level == 1 {
+			return out
+		}
+	}
+	t.Fatal("level one has no goal platform")
+	return nil
+}
+
 // TestLevelGapsAreJumpable checks the level layout against the jump physics:
 // every gap between consecutive platforms must fit inside the horizontal
 // distance covered by one hop, including the rise to the next platform.
 func TestLevelGapsAreJumpable(t *testing.T) {
-	platforms := scene.Plaza().Platforms
+	platforms := levelOnePlatforms(t)
 	if len(platforms) < 2 {
 		t.Fatalf("level has %d platforms", len(platforms))
 	}
@@ -53,7 +69,7 @@ func TestLevelGapsAreJumpable(t *testing.T) {
 // TestEverySlabIsReachableByJumping simulates a hop from each platform edge
 // straight at the next one and checks that the player lands on it.
 func TestEverySlabIsReachableByJumping(t *testing.T) {
-	platforms := scene.Plaza().Platforms
+	platforms := levelOnePlatforms(t)
 	const dt = 1.0 / 120
 
 	for i := 1; i < len(platforms); i++ {
@@ -97,8 +113,9 @@ func TestEverySlabIsReachableByJumping(t *testing.T) {
 
 func testApp() *app {
 	return &app{
-		platforms: scene.Plaza().Platforms,
-		grounded:  true,
+		platforms:  scene.Plaza().Platforms,
+		grounded:   true,
+		respawnPos: mgl32.Vec3{0, 0, scene.RespawnZ},
 	}
 }
 
@@ -193,5 +210,116 @@ func TestPlazaWallClamp(t *testing.T) {
 	}
 	if d := plazaDistance(a.rigPos[0], a.rigPos[2]); d > plazaRadius+0.01 {
 		t.Fatalf("walked to radius %.2f, want <= %.2f", d, plazaRadius)
+	}
+}
+
+// trampolineCourse returns the second course in play order: the landing pad,
+// the trampoline decks and the goal disc.
+func trampolineCourse(t *testing.T) []scene.Platform {
+	t.Helper()
+	all := scene.Plaza().Platforms
+	for i, p := range all {
+		if p.Trampoline {
+			if i == 0 {
+				t.Fatal("trampoline course has no landing pad")
+			}
+			return all[i-1:]
+		}
+	}
+	t.Fatal("level two has no trampoline decks")
+	return nil
+}
+
+// TestTrampolineBouncesOnLanding drops the player onto a deck and expects an
+// automatic launch instead of a quiet landing.
+func TestTrampolineBouncesOnLanding(t *testing.T) {
+	a := testApp()
+	deck := trampolineCourse(t)[1]
+	a.rigPos = mgl32.Vec3{deck.Center[0], 0, deck.Center[1]}
+	a.rigY = deck.Top + 1.0
+	a.grounded = false
+
+	for i := 0; i < 300 && a.vy <= 0; i++ {
+		a.updatePhysics(1.0 / 120)
+	}
+	if a.rigY < deck.Top-0.01 {
+		t.Fatalf("fell through the deck: y=%.2f, deck top %.2f", a.rigY, deck.Top)
+	}
+	if a.vy <= 0 {
+		t.Fatalf("landing did not bounce: vy=%.2f", a.vy)
+	}
+	if a.grounded {
+		t.Fatal("a bounced player is still marked grounded")
+	}
+}
+
+// TestTrampolineGapsAreBounceable checks every hop of the second course
+// against one bounce: even from the far edge of a deck, the near edge of the
+// next platform has to be inside the horizontal distance the launch covers.
+func TestTrampolineGapsAreBounceable(t *testing.T) {
+	course := trampolineCourse(t)
+	for i := 1; i < len(course); i++ {
+		from, to := course[i-1], course[i]
+		dx := float64(to.Center[0] - from.Center[0])
+		dz := float64(to.Center[1] - from.Center[1])
+		dist := math.Hypot(dx, dz)
+		ux, uz := dx/dist, dz/dist
+		extFrom := float64(from.Half[0])*math.Abs(ux) + float64(from.Half[1])*math.Abs(uz)
+		extTo := float64(to.Half[0])*math.Abs(ux) + float64(to.Half[1])*math.Abs(uz)
+
+		rise := float64(to.Top - from.Top)
+		v, g, speed := float64(bounceSpeed), float64(gravity), float64(walkSpeed)
+		disc := v*v - 2*g*rise
+		if disc <= 0 {
+			t.Fatalf("platform %d is %.2fm higher than the bounce apex", i, rise)
+		}
+		airtime := (v + math.Sqrt(disc)) / g
+		reach := speed * airtime
+		need := dist - extTo + extFrom
+		if reach < need {
+			t.Errorf("platform %d -> %d: hop needs %.2fm but one bounce covers %.2fm (rise %.2fm)",
+				i-1, i, need, reach, rise)
+		}
+	}
+}
+
+// TestTrampolineCourseCarriesThePlayerToTheGoal walks the whole second course
+// holding the stick toward the next deck: every bounce has to land on the next
+// deck and the last one on the goal disc.
+func TestTrampolineCourseCarriesThePlayerToTheGoal(t *testing.T) {
+	course := trampolineCourse(t)
+	if last := course[len(course)-1]; last.Level != 2 {
+		t.Fatalf("level two ends on a platform with level %d", last.Level)
+	}
+
+	a := testApp()
+	a.rigPos = mgl32.Vec3{course[0].Center[0], 0, course[0].Center[1]}
+	a.rigY = course[0].Top
+	a.grounded = true
+
+	const dt = 1.0 / 120
+	for i := 1; i < len(course); i++ {
+		to := course[i]
+		dx := to.Center[0] - a.rigPos[0]
+		dz := to.Center[1] - a.rigPos[2]
+		l := float32(math.Hypot(float64(dx), float64(dz)))
+		dir := mgl32.Vec3{dx / l, 0, dz / l}
+
+		landed := false
+		for step := 0; step < 600; step++ {
+			descending := a.vy <= 0
+			a.moveRig(dir.Mul(walkSpeed * dt))
+			a.updatePhysics(dt)
+			if descending && absf(a.rigY-to.Top) <= 0.05 &&
+				absf(a.rigPos[0]-to.Center[0]) <= to.Half[0]+0.14 &&
+				absf(a.rigPos[2]-to.Center[1]) <= to.Half[1]+0.14 {
+				landed = true
+				break
+			}
+		}
+		if !landed {
+			t.Fatalf("hop %d -> %d: never reached (%.2f, %.2f) top %.2f (rig at (%.2f, %.2f) y=%.2f)",
+				i-1, i, to.Center[0], to.Center[1], to.Top, a.rigPos[0], a.rigPos[2], a.rigY)
+		}
 	}
 }

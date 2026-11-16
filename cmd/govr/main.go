@@ -64,7 +64,10 @@ type app struct {
 	orbit        bool
 	platforms    []scene.Platform
 	fireworks    *gfx.Fireworks
-	levelDone    bool
+	cleared      [3]bool
+	warpAt       float64
+	respawnPos   mgl32.Vec3
+	respawnY     float32
 	teleportHeld bool
 	markerPos    mgl32.Vec3
 	markerValid  bool
@@ -163,20 +166,21 @@ func main() {
 	}
 
 	a := &app{
-		win:       win,
-		renderer:  renderer,
-		model:     m,
-		cam:       cam,
-		hasScene:  backdrop != nil,
-		vrDebug:   *vrDebug,
-		rigPos:    mgl32.Vec3{0, 0, 0},
-		grounded:  true,
-		orbit:     *orbitCam,
-		platforms: platforms,
-		fireworks: fireworks,
-		heightM:   float32(*heightM),
-		animSpeed: float32(*animSpeed),
-		lastTime:  glfw.GetTime(),
+		win:        win,
+		renderer:   renderer,
+		model:      m,
+		cam:        cam,
+		hasScene:   backdrop != nil,
+		vrDebug:    *vrDebug,
+		rigPos:     mgl32.Vec3{0, 0, 0},
+		grounded:   true,
+		orbit:      *orbitCam,
+		platforms:  platforms,
+		fireworks:  fireworks,
+		heightM:    float32(*heightM),
+		animSpeed:  float32(*animSpeed),
+		respawnPos: mgl32.Vec3{0, 0, scene.RespawnZ},
+		lastTime:   glfw.GetTime(),
 	}
 	if a.orbit {
 		log.Printf("orbit preview camera (player-follow camera disabled)")
@@ -261,6 +265,7 @@ func main() {
 		}
 		a.updatePhysics(a.dt)
 		a.checkGoal()
+		a.updateWarp()
 		if a.fireworks != nil {
 			a.fireworks.Update(a.dt)
 		}
@@ -403,6 +408,11 @@ const (
 	gravity   = 11.0
 	jumpSpeed = 5.6
 	stepUp    = 0.35
+	// bounceSpeed is the trampoline launch: an apex of about 4.4 m, which is
+	// what makes the second course's 3.6 m deck spacing work.
+	bounceSpeed = 9.85
+	// warpDelay is how long the level-one fireworks play before the teleport.
+	warpDelay = 6.0
 )
 
 // updateDesktop drives the player rig from the keyboard when no headset is
@@ -482,12 +492,17 @@ func (a *app) debugControllers() {
 // head yaw. Locomotion uses it so "stick forward" always means "where my head
 // points" instead of the standing-space axis the rig happens to sit on.
 func (a *app) facingYaw() float32 {
+	return a.rigYaw + a.headYaw()
+}
+
+// headYaw is the tracked head's yaw relative to the rig (0 on desktop).
+func (a *app) headYaw() float32 {
 	if a.vrActive {
 		if head, ok := vr.Pose(0); ok {
-			return a.rigYaw + float32(math.Atan2(float64(head[8]), float64(head[10])))
+			return float32(math.Atan2(float64(head[8]), float64(head[10])))
 		}
 	}
-	return a.rigYaw
+	return 0
 }
 
 func (a *app) updateFromController(dt float32) {
@@ -617,11 +632,12 @@ func (a *app) groundAt(x, z, maxTop float32) (float32, bool) {
 }
 
 // updatePhysics keeps the rig on the ground, applies gravity while airborne
-// and puts the player back on the bridge after a missed jump.
+// and puts the player back at the start of the current course after a miss.
 func (a *app) updatePhysics(dt float32) {
 	if a.grounded {
 		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], a.rigY+stepUp); ok && s >= a.rigY-0.3 {
 			a.rigY = s
+			a.startBounce()
 			return
 		}
 		a.grounded = false
@@ -636,36 +652,88 @@ func (a *app) updatePhysics(dt float32) {
 			a.rigY = s
 			a.vy = 0
 			a.grounded = true
+			a.startBounce()
 			return
 		}
 	}
 
 	if a.rigY < -9 {
-		log.Printf("missed a jump — back to the bridge")
-		a.rigPos = mgl32.Vec3{0, 0, scene.RespawnZ}
-		a.rigY = 0
+		log.Printf("missed a jump — back to the course start")
+		a.rigPos = a.respawnPos
+		a.rigY = a.respawnY
 		a.vy = 0
 		a.grounded = true
 	}
 }
 
-// checkGoal starts the fireworks once the player stands on the goal slab.
+// startBounce launches the player off a trampoline deck. It is called wherever
+// the rig touches the ground, so simply walking onto a deck bounces too.
+func (a *app) startBounce() {
+	if !a.onTrampoline(a.rigPos[0], a.rigPos[2], a.rigY) {
+		return
+	}
+	a.vy = bounceSpeed
+	a.grounded = false
+	if a.vrDebug {
+		log.Printf("trampoline: bounce from y=%.2f", a.rigY)
+	}
+}
+
+// onTrampoline reports whether (x, z) is over a trampoline deck at height y.
+func (a *app) onTrampoline(x, z, y float32) bool {
+	for _, p := range a.platforms {
+		if !p.Trampoline || absf(p.Top-y) > 0.05 {
+			continue
+		}
+		if absf(x-p.Center[0]) <= p.Half[0]+0.14 && absf(z-p.Center[1]) <= p.Half[1]+0.14 {
+			return true
+		}
+	}
+	return false
+}
+
+// checkGoal starts the fireworks when the player reaches a course's goal
+// platform. Clearing level one also schedules the teleport to level two.
 func (a *app) checkGoal() {
-	if a.levelDone || a.fireworks == nil {
+	if a.fireworks == nil {
 		return
 	}
 	for _, p := range a.platforms {
-		if !p.Goal || !a.grounded || absf(a.rigY-p.Top) > 0.2 {
+		if p.Level == 0 || a.cleared[p.Level] || !a.grounded || absf(a.rigY-p.Top) > 0.2 {
 			continue
 		}
 		if absf(a.rigPos[0]-p.Center[0]) <= p.Half[0] &&
 			absf(a.rigPos[2]-p.Center[1]) <= p.Half[1] {
-			a.levelDone = true
+			a.cleared[p.Level] = true
 			a.fireworks.Start(mgl32.Vec3{p.Center[0], p.Top, p.Center[1]})
-			log.Printf("level clear: fireworks over the goal platform")
+			log.Printf("level %d clear: fireworks over the goal platform", p.Level)
+			if p.Level == 1 {
+				a.warpAt = glfw.GetTime() + warpDelay
+				log.Printf("level 2 opens in %.0fs", float64(warpDelay))
+			}
 			return
 		}
 	}
+}
+
+// updateWarp moves the player to the trampoline course once the level-one
+// fireworks have had time to play.
+func (a *app) updateWarp() {
+	if a.warpAt == 0 || glfw.GetTime() < a.warpAt {
+		return
+	}
+	a.warpAt = 0
+	a.rigPos = mgl32.Vec3{scene.TrampolineStartX, 0, scene.TrampolineStartZ}
+	a.rigY = scene.TrampolineStartTop
+	a.vy = 0
+	a.grounded = true
+	// Face north along the course, whatever way the headset is turned.
+	a.rigYaw = wrapAngle(-a.headYaw())
+	a.viewPitch = 0
+	a.markerValid, a.teleportHeld = false, false
+	a.respawnPos = a.rigPos
+	a.respawnY = a.rigY
+	log.Printf("level 2: trampoline course at (%.1f, %.1f)", a.rigPos[0], a.rigPos[2])
 }
 
 // plazaDistance is the horizontal distance from the plaza centre.

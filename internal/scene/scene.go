@@ -24,13 +24,16 @@ type Part struct {
 }
 
 // Platform is a walkable axis-aligned slab top: the player stands on Top when
-// their horizontal position falls inside the rectangle. Goal marks the end of
-// the sky-bridge level.
+// their horizontal position falls inside the rectangle.
 type Platform struct {
 	Center [2]float32
 	Half   [2]float32
 	Top    float32
-	Goal   bool
+	// Level is 0 for ordinary platforms and the course number (1, 2, …) for
+	// the goal slab that ends a course.
+	Level int
+	// Trampoline launches the player when they touch the deck.
+	Trampoline bool
 }
 
 // Scene is a set of parts plus the lighting and sky settings they expect.
