@@ -429,6 +429,9 @@ func fifthCourse(t *testing.T) []scene.Platform {
 	return course
 }
 
+// jumpLunge is the extra ground distance the takeoff lunge adds.
+func jumpLunge() float64 { return float64(jumpBoost / jumpBoostDrag) }
+
 // jumpAirtime is how long a hop stays above rise metres: a single jump, or a
 // ground jump plus the air jump at the apex (the double jump).
 func jumpAirtime(rise float64, double bool) float64 {
@@ -739,6 +742,29 @@ func TestRingsCarryThePlayerToTheGoal(t *testing.T) {
 	}
 }
 
+// TestJumpLungesForwardOnTakeoff checks the takeoff lunge: pushing a direction
+// adds a short forward carry, standing still does not.
+func TestJumpLungesForwardOnTakeoff(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{0, 0, 0}
+	a.rigY = 0
+	a.grounded = true
+	a.inputDir = mgl32.Vec3{0, 0, -1}
+	a.tryJump()
+	if a.carryVel.Len() < jumpBoost*0.9 {
+		t.Fatalf("no lunge on takeoff: carry=%.2f", a.carryVel.Len())
+	}
+
+	b := testApp()
+	b.rigPos = mgl32.Vec3{0, 0, 0}
+	b.rigY = 0
+	b.grounded = true
+	b.tryJump()
+	if b.carryVel.Len() != 0 {
+		t.Fatalf("standing jump lunged: carry=%.2f", b.carryVel.Len())
+	}
+}
+
 // TestAbilitiesUnlockByCourse pins the progression: the air jump arrives on
 // course 3, the dash on 4 and the glide on 5, so earlier courses cannot use
 // them.
@@ -869,8 +895,8 @@ func TestLongJumpsNeedTheDash(t *testing.T) {
 		gap := dist - extFrom - extTo
 		rise := float64(to.Top - from.Top)
 
-		single := speed * jumpAirtime(rise, false)
-		double := speed * jumpAirtime(rise, true)
+		single := speed*jumpAirtime(rise, false) + jumpLunge()
+		double := speed*jumpAirtime(rise, true) + jumpLunge()
 		if single >= gap {
 			t.Errorf("slab %d -> %d: %.2fm gap is reachable with one jump", i-1, i, gap)
 		}

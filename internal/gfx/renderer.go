@@ -40,6 +40,7 @@ type Renderer struct {
 	floorVAO uint32
 	floorVBO uint32
 	marker   staticPart
+	neon     staticPart
 }
 
 type staticPart struct {
@@ -123,6 +124,9 @@ func New(sc *scene.Scene) (*Renderer, error) {
 	if marker, err := uploadStatic(markerRing()); err == nil {
 		r.marker = marker
 	}
+	if orb, err := uploadStatic(neonOrb()); err == nil {
+		r.neon = orb
+	}
 
 	return r, nil
 }
@@ -205,6 +209,69 @@ func markerRing() scene.Part {
 		base := uint32(len(part.Vertices))
 		part.Vertices = append(part.Vertices, in0, in1, out1, out0)
 		part.Indices = append(part.Indices, base, base+1, base+2, base, base+2, base+3)
+	}
+	return part
+}
+
+// DrawGoalNeon lights the four brazier tips of a goal while the player stands
+// on it. emissive is the pulse amplitude; the tips sit just above the flames.
+func (r *Renderer) DrawGoalNeon(view, proj mgl32.Mat4, goal scene.Platform, camPos mgl32.Vec3, emissive float32) {
+	if r.neon.count == 0 || goal.Level == 0 {
+		return
+	}
+	viewProj := proj.Mul4(view)
+	ring := (goal.Half[0] + 0.25) * 0.737
+
+	gl.Disable(gl.CullFace)
+	gl.UseProgram(uint32(r.staticProg))
+	r.staticProg.Mat4(r.staticLoc.viewProj, viewProj)
+	r.staticProg.Vec4(r.staticLoc.tint, 1, 1, 1, 1)
+	r.staticProg.Float(r.staticLoc.emissive, emissive)
+	r.staticProg.Vec3(r.staticLoc.sunDir, r.sunDir[0], r.sunDir[1], r.sunDir[2])
+	r.staticProg.Vec3(r.staticLoc.sunColor, r.sunColor[0], r.sunColor[1], r.sunColor[2])
+	r.staticProg.Vec3(r.staticLoc.ambient, r.ambient[0], r.ambient[1], r.ambient[2])
+	r.staticProg.Vec3(r.staticLoc.fogColor, r.fogColor[0], r.fogColor[1], r.fogColor[2])
+	r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
+	r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
+	gl.BindVAO(r.neon.vao)
+	for _, deg := range []float64{45, 135, 225, 315} {
+		a := deg * math.Pi / 180
+		x := goal.Center[0] + float32(math.Cos(a))*ring
+		z := goal.Center[1] + float32(math.Sin(a))*ring
+		r.staticProg.Mat4(r.staticLoc.model, mgl32.Translate3D(x, goal.Top+1.52, z))
+		gl.DrawElements(gl.Triangles, r.neon.count, gl.UnsignedInt)
+	}
+	gl.BindVAO(0)
+	gl.Enable(gl.CullFace)
+}
+
+// neonOrb builds the small glowing ball drawn at a goal's brazier tips.
+func neonOrb() scene.Part {
+	const rings, segments = 4, 8
+	const radius = 0.17
+	color := [3]float32{0.05, 0.42, 0.55}
+	part := scene.Part{Tint: [4]float32{1, 1, 1, 1}}
+	vert := func(theta, phi float64) scene.Vertex {
+		nx := math.Sin(theta) * math.Cos(phi)
+		ny := math.Cos(theta)
+		nz := math.Sin(theta) * math.Sin(phi)
+		return scene.Vertex{
+			Pos:    [3]float32{float32(nx * radius), float32(ny * radius), float32(nz * radius)},
+			Normal: [3]float32{float32(nx), float32(ny), float32(nz)},
+			Color:  color,
+		}
+	}
+	for ri := 0; ri < rings; ri++ {
+		t0 := math.Pi * float64(ri) / rings
+		t1 := math.Pi * float64(ri+1) / rings
+		for s := 0; s < segments; s++ {
+			p0 := 2 * math.Pi * float64(s) / segments
+			p1 := 2 * math.Pi * float64(s+1) / segments
+			base := uint32(len(part.Vertices))
+			part.Vertices = append(part.Vertices, vert(t0, p0), vert(t1, p0), vert(t1, p1), vert(t0, p1))
+			part.Indices = append(part.Indices, base, base+1, base+2, base, base+2, base+3)
+		}
 	}
 	return part
 }

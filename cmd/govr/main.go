@@ -76,11 +76,14 @@ type app struct {
 	rings        []scene.Ring
 	ringsHit     int
 	prevZ        float32
+	inputDir     mgl32.Vec3
 	lastBoom     int
 	windGain     float32
 	windPitch    float32
 	showGoal     scene.Platform
 	showUntil    float64
+	goalNeon     scene.Platform
+	onGoal       bool
 	dashHeld     bool
 	teleportHeld bool
 	markerPos    mgl32.Vec3
@@ -295,6 +298,7 @@ func main() {
 		a.checkGoal()
 		a.updateWarp()
 		a.updateFireworks(glfw.GetTime())
+		a.updateGoalNeon()
 		a.updateAudio(a.dt)
 		if a.fireworks != nil {
 			a.fireworks.Update(a.dt)
@@ -442,6 +446,11 @@ const (
 	glideFallSpeed = 1.5
 	glideGravity   = 0.25
 	glideSpeed     = 5.0
+	// A short forward lunge on takeoff, so a running jump feels like one move
+	// instead of a pure vertical hop. Peak 3.2 m/s decaying at 18/s adds about
+	// 0.18 m, which stays inside the level gaps' tuning.
+	jumpBoost     = 3.2
+	jumpBoostDrag = 18.0
 	// warpDelay is how long the fireworks play before the next teleport.
 	warpDelay = 6.0
 	// showSeconds caps a clear show even if the player stays on the goal.
@@ -476,8 +485,11 @@ func (a *app) updateDesktop(dt float32) {
 		right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
 		speed := a.moveSpeed()
 		move := fwd.Mul(forward * speed * dt).Add(right.Mul(strafe * speed * dt))
+		a.inputDir = worldInput(fwd, right, forward, strafe)
 		a.noteGlideMove(move, dt)
 		a.moveRig(move)
+	} else {
+		a.inputDir = mgl32.Vec3{}
 	}
 
 	space := a.win.GetKey(glfw.KeySpace) == glfw.Press
@@ -588,10 +600,12 @@ func (a *app) updateFromController(dt float32) {
 		move := forward.Mul(moveY * dt * speed).Add(right.Mul(moveX * dt * speed))
 		a.dbgStick = [2]float32{moveX, moveY}
 		a.dbgMove = move
+		a.inputDir = worldInput(forward, right, moveY, moveX)
 		a.noteGlideMove(move, dt)
 		a.moveRig(move)
 	} else {
 		a.dbgMove = mgl32.Vec3{}
+		a.inputDir = mgl32.Vec3{}
 	}
 
 	if turnX != 0 {
@@ -689,6 +703,10 @@ func (a *app) tryJump() {
 		a.vy = jumpSpeed
 		a.grounded = false
 		a.airJumps = 1
+		// Lunge forward if the player is pushing a direction on takeoff.
+		if l := a.inputDir.Len(); l > 0.5 {
+			a.setCarry(a.inputDir.Mul(jumpBoost), jumpBoostDrag)
+		}
 		return
 	}
 	if !a.hasAirJump() || a.airJumps <= 0 {
@@ -743,6 +761,29 @@ func showShouldStop(now, until float64, x, y, z float32, goal scene.Platform) (s
 		return true, "fell off the goal platform"
 	}
 	return false, ""
+}
+
+// updateGoalNeon remembers the goal platform the player stands on so the
+// renderer can light its corner tips.
+func (a *app) updateGoalNeon() {
+	a.onGoal = false
+	if !a.grounded {
+		return
+	}
+	for _, p := range a.platforms {
+		if p.Level == 0 || absf(a.rigY-p.Top) > 0.2 {
+			continue
+		}
+		if absf(a.rigPos[0]-p.Center[0]) <= p.Half[0] && absf(a.rigPos[2]-p.Center[1]) <= p.Half[1] {
+			a.goalNeon, a.onGoal = p, true
+			return
+		}
+	}
+}
+
+// neonPulse makes the goal tips breathe while the player stands on the goal.
+func (a *app) neonPulse() float32 {
+	return 1.0 + 1.0*float32(0.5+0.5*math.Sin(glfw.GetTime()*7))
 }
 
 // updateFireworks ends the show once the player leaves the goal or time runs
@@ -808,6 +849,16 @@ func (a *app) checkRings() {
 			log.Printf("boost ring #%d at (%.1f, %.1f y=%.2f)", a.ringsHit, a.rigPos[0], a.rigPos[2], a.rigY)
 		}
 	}
+}
+
+// worldInput turns a stick (or WASD) reading into a unit direction on the
+// ground plane, or the zero vector when the input is centred.
+func worldInput(fwd, right mgl32.Vec3, forward, strafe float32) mgl32.Vec3 {
+	dir := fwd.Mul(forward).Add(right.Mul(strafe))
+	if l := dir.Len(); l > 0.15 {
+		return dir.Mul(1 / l)
+	}
+	return mgl32.Vec3{}
 }
 
 // gliding reports whether the player is holding glide while airborne and
@@ -1234,6 +1285,9 @@ func (a *app) renderEyes() {
 		rt.Bind()
 		gl.Viewport(0, 0, rt.W, rt.H)
 		a.renderer.Draw(view, proj, camPos, bg)
+		if a.onGoal {
+			a.renderer.DrawGoalNeon(view, proj, a.goalNeon, camPos, a.neonPulse())
+		}
 		a.renderer.DrawMarker(view, proj, a.markerPos, a.markerValid)
 		if a.fireworks != nil {
 			a.fireworks.Draw(view, proj)
@@ -1262,6 +1316,9 @@ func (a *app) renderWindow() {
 	view, eye, fov := a.windowCamera()
 	proj := mgl32.Perspective(fov, aspect, 0.05, 400)
 	a.renderer.Draw(view, proj, eye, bg)
+	if a.onGoal {
+		a.renderer.DrawGoalNeon(view, proj, a.goalNeon, eye, a.neonPulse())
+	}
 	if a.fireworks != nil {
 		a.fireworks.Draw(view, proj)
 	}

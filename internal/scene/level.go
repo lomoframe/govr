@@ -173,9 +173,4 @@ func addGoalIsland(rock, stoneTrim, goldTrim, glow *builder, cx, top, cz, radius
 		stoneTrim.cylinder([3]float32{fx, top + 0.6, fz}, 0.14, 1.2, 6, c.iron)
 		glow.cone(fx, top+1.2, fz, 0.3, 0.55, 6, c.flame)
 	}
-	stoneTrim.cylinder([3]float32{cx, top + 0.6, cz}, 0.5, 1.2, 12, c.stone)
-	goldTrim.sphere(cx, top+1.55, cz, 0.32, 4, 8, false,
-		func(float32) [3]float32 { return c.gold })
-	glow.sphere(cx, top+1.55, cz, 0.42, 4, 8, false,
-		func(float32) [3]float32 { return c.flame })
 }
