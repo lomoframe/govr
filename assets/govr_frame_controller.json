@@ -1,65 +1,74 @@
 {
-   "bindings" : {
-      "/actions/govr" : {
-         "sources" : [
+   "bindings": {
+      "/actions/govr": {
+         "sources": [
             {
-               "inputs" : {
-                  "position" : {
-                     "output" : "/actions/govr/in/move"
+               "inputs": {
+                  "position": {
+                     "output": "/actions/govr/in/move"
                   }
                },
-               "mode" : "joystick",
-               "path" : "/user/hand/left/input/thumbstick"
+               "mode": "joystick",
+               "path": "/user/hand/left/input/thumbstick"
             },
             {
-               "inputs" : {
-                  "position" : {
-                     "output" : "/actions/govr/in/turn"
+               "inputs": {
+                  "position": {
+                     "output": "/actions/govr/in/turn"
                   }
                },
-               "mode" : "joystick",
-               "path" : "/user/hand/right/input/thumbstick"
+               "mode": "joystick",
+               "path": "/user/hand/right/input/thumbstick"
             },
             {
-               "inputs" : {
-                  "pull" : {
-                     "output" : "/actions/govr/in/trigger"
+               "inputs": {
+                  "pull": {
+                     "output": "/actions/govr/in/trigger"
                   }
                },
-               "mode" : "trigger",
-               "path" : "/user/hand/right/input/trigger"
+               "mode": "trigger",
+               "path": "/user/hand/right/input/trigger"
             },
             {
-               "inputs" : {
-                  "click" : {
-                     "output" : "/actions/govr/in/jump"
+               "inputs": {
+                  "click": {
+                     "output": "/actions/govr/in/jump"
                   }
                },
-               "mode" : "button",
-               "path" : "/user/hand/left/input/a"
+               "mode": "button",
+               "path": "/user/hand/left/input/a"
             },
             {
-               "inputs" : {
-                  "click" : {
-                     "output" : "/actions/govr/in/jump"
+               "inputs": {
+                  "click": {
+                     "output": "/actions/govr/in/jump"
                   }
                },
-               "mode" : "button",
-               "path" : "/user/hand/right/input/a"
+               "mode": "button",
+               "path": "/user/hand/right/input/a"
             },
             {
-               "inputs" : {
-                  "click" : {
-                     "output" : "/actions/govr/in/dash"
+               "inputs": {
+                  "click": {
+                     "output": "/actions/govr/in/dash"
                   }
                },
-               "mode" : "button",
-               "path" : "/user/hand/right/input/x"
+               "mode": "button",
+               "path": "/user/hand/right/input/x"
+            },
+            {
+               "inputs": {
+                  "click": {
+                     "output": "/actions/govr/in/glide"
+                  }
+               },
+               "mode": "button",
+               "path": "/user/hand/right/input/b"
             }
          ]
       }
    },
-   "controller_type" : "frame_controller",
-   "description" : "govr default bindings",
-   "name" : "govr"
+   "controller_type": "frame_controller",
+   "description": "govr default bindings",
+   "name": "govr"
 }

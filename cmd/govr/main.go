@@ -65,7 +65,7 @@ type app struct {
 	orbit        bool
 	platforms    []scene.Platform
 	fireworks    *gfx.Fireworks
-	cleared      [5]bool
+	cleared      [6]bool
 	warpAt       float64
 	warpLevel    int
 	respawnPos   mgl32.Vec3
@@ -74,7 +74,11 @@ type app struct {
 	dashT        float32
 	dashCd       float32
 	dashDir      mgl32.Vec3
-	dashVel      mgl32.Vec3
+	carryVel     mgl32.Vec3
+	carryDrag    float32
+	glideVel     mgl32.Vec3
+	glideHeld    bool
+	glideOn      bool
 	dashHeld     bool
 	teleportHeld bool
 	markerPos    mgl32.Vec3
@@ -101,7 +105,7 @@ func main() {
 	shotFrames := flag.Int("frames", 40, "frames to render before -screenshot")
 	heightM := flag.Float64("model-height", 1.75, "displayed model height in metres")
 	sceneName := flag.String("scene", "plaza", "backdrop scene: plaza or void")
-	startLevel := flag.Int("level", 1, "start on this course (1-4), skipping the earlier ones")
+	startLevel := flag.Int("level", 1, "start on this course (1-5), skipping the earlier ones")
 	playAnim := flag.Bool("anim", true, "play the model's animation clip")
 	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
@@ -453,6 +457,15 @@ const (
 	dashKeep     = 0.6
 	dashDrag     = 8.0
 	dashCooldown = 0.7
+	// A glide hands its speed over the same way, but with a longer slide so
+	// landing out of a glide keeps you moving.
+	glideKeep = 0.7
+	glideDrag = 4.0
+	// Gliding caps the fall speed and lets the player drift faster than a walk
+	// while holding B in the air.
+	glideFallSpeed = 1.5
+	glideGravity   = 0.25
+	glideSpeed     = 5.0
 	// warpDelay is how long the fireworks play before the next teleport.
 	warpDelay = 6.0
 )
@@ -483,7 +496,10 @@ func (a *app) updateDesktop(dt float32) {
 		}
 		fwd := mgl32.Vec3{-float32(math.Sin(float64(a.rigYaw))), 0, -float32(math.Cos(float64(a.rigYaw)))}
 		right := mgl32.Vec3{float32(math.Cos(float64(a.rigYaw))), 0, -float32(math.Sin(float64(a.rigYaw)))}
-		a.moveRig(fwd.Mul(forward * walkSpeed * dt).Add(right.Mul(strafe * walkSpeed * dt)))
+		speed := a.moveSpeed()
+		move := fwd.Mul(forward * speed * dt).Add(right.Mul(strafe * speed * dt))
+		a.noteGlideMove(move, dt)
+		a.moveRig(move)
 	}
 
 	space := a.win.GetKey(glfw.KeySpace) == glfw.Press
@@ -498,6 +514,9 @@ func (a *app) updateDesktop(dt float32) {
 		a.tryDash()
 	}
 	a.dashHeld = dash
+
+	a.glideHeld = a.win.GetKey(glfw.KeyLeftControl) == glfw.Press ||
+		a.win.GetKey(glfw.KeyRightControl) == glfw.Press
 }
 
 // updateFromController drives the player rig: left stick walks, right stick
@@ -517,8 +536,8 @@ func (a *app) debugControllers() {
 	log.Printf("dbg controllers left=%v(%d) right=%v(%d)", lok, ldev, rok, rdev)
 
 	if act, ok := vr.ReadActions(); ok {
-		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v",
-			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash)
+		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v glide=%v",
+			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash, act.Glide)
 	} else {
 		// Legacy fallback is in use; the raw button bits are the useful detail.
 		for _, hand := range []int{vr.LeftHand, vr.RightHand} {
@@ -559,11 +578,12 @@ func (a *app) updateFromController(dt float32) {
 	a.debugControllers()
 
 	var moveX, moveY, turnX, trigger float32
-	jumpPressed, dashPressed := false, false
+	jumpPressed, dashPressed, glideHeld := false, false, false
 	if act, ok := vr.ReadActions(); ok {
 		moveX, moveY = act.MoveX, act.MoveY
 		turnX, trigger = act.TurnX, act.Trigger
 		jumpPressed, dashPressed = act.Jump, act.Dash
+		glideHeld = act.Glide
 	} else {
 		// The manifest did not load (or the action set is inactive): fall back
 		// to legacy controller state, where X is not available at all.
@@ -586,9 +606,11 @@ func (a *app) updateFromController(dt float32) {
 		yaw := a.facingYaw()
 		forward := mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
 		right := mgl32.Vec3{float32(math.Cos(float64(yaw))), 0, -float32(math.Sin(float64(yaw)))}
-		move := forward.Mul(moveY * dt * walkSpeed).Add(right.Mul(moveX * dt * walkSpeed))
+		speed := a.moveSpeed()
+		move := forward.Mul(moveY * dt * speed).Add(right.Mul(moveX * dt * speed))
 		a.dbgStick = [2]float32{moveX, moveY}
 		a.dbgMove = move
+		a.noteGlideMove(move, dt)
 		a.moveRig(move)
 	} else {
 		a.dbgMove = mgl32.Vec3{}
@@ -619,7 +641,7 @@ func (a *app) updateFromController(dt float32) {
 			a.vy = 0
 			a.grounded = true
 			a.airJumps = 1
-			a.dashT, a.dashCd, a.dashVel = 0, 0, mgl32.Vec3{}
+			a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 			log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f y=%.2f)",
 				a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2], a.rigY)
 		}
@@ -636,6 +658,7 @@ func (a *app) updateFromController(dt float32) {
 		a.tryDash()
 	}
 	a.dashHeld = dashPressed
+	a.glideHeld = glideHeld
 }
 
 // moveRig applies a horizontal step, treating the plaza wall, the gate piers
@@ -661,7 +684,9 @@ func (a *app) moveRig(move mgl32.Vec3) {
 	}
 
 	// Keep the player inside the gate opening while passing through the wall.
-	if nz > scene.GateZ-2.0 && nz < scene.GateZ+2.0 {
+	// Only applies while the player is at the plaza: the same Z band also
+	// exists far away (level five starts at z=-18) and must not clamp there.
+	if inside && nz > scene.GateZ-2.0 && nz < scene.GateZ+2.0 {
 		nx = clamp(nx, -1.05, 1.05)
 	}
 
@@ -713,6 +738,34 @@ func (a *app) tryDash() {
 	}
 }
 
+// setCarry hands a horizontal velocity over to the decaying momentum slide.
+func (a *app) setCarry(v mgl32.Vec3, drag float32) {
+	a.carryVel, a.carryDrag = v, drag
+}
+
+// noteGlideMove remembers the velocity a glide is travelling at so it can be
+// handed over when the glide ends.
+func (a *app) noteGlideMove(move mgl32.Vec3, dt float32) {
+	if dt > 0 && a.gliding() {
+		a.glideVel = move.Mul(1 / dt)
+	}
+}
+
+// gliding reports whether the player is holding glide while airborne and
+// already falling: holding it on the way up must not soften the jump.
+func (a *app) gliding() bool {
+	return a.glideHeld && !a.grounded && a.vy <= 0
+}
+
+// moveSpeed is the horizontal speed cap; gliding drifts a little faster than
+// walking so long gaps are coverable.
+func (a *app) moveSpeed() float32 {
+	if a.gliding() {
+		return glideSpeed
+	}
+	return walkSpeed
+}
+
 // stepDash advances an active dash and the inertia it leaves behind. Both are
 // additive to stick movement, so a dash covers the same extra distance whether
 // or not the player is walking.
@@ -721,12 +774,17 @@ func (a *app) stepDash(dt float32) {
 		a.dashCd -= dt
 	}
 
-	// Carried momentum from a dash that already ended, decaying exponentially.
-	if speed := a.dashVel.Len(); speed > 0.05 {
-		a.moveRig(a.dashVel.Mul(dt))
-		a.dashVel = a.dashVel.Mul(float32(math.Exp(-dashDrag * float64(dt))))
+	// Carried momentum from a dash or a glide that already ended, decaying
+	// exponentially with the drag of whichever handed it over.
+	if speed := a.carryVel.Len(); speed > 0.05 {
+		a.moveRig(a.carryVel.Mul(dt))
+		drag := a.carryDrag
+		if drag <= 0 {
+			drag = dashDrag
+		}
+		a.carryVel = a.carryVel.Mul(float32(math.Exp(-float64(drag) * float64(dt))))
 	} else if speed != 0 {
-		a.dashVel = mgl32.Vec3{}
+		a.carryVel = mgl32.Vec3{}
 	}
 
 	if a.dashT <= 0 {
@@ -740,7 +798,7 @@ func (a *app) stepDash(dt float32) {
 	a.moveRig(a.dashDir.Mul(dashSpeed * step))
 	if a.dashT <= 0 {
 		// Hand 60% of the burst over to the decaying inertia.
-		a.dashVel = a.dashDir.Mul(dashSpeed * dashKeep)
+		a.setCarry(a.dashDir.Mul(dashSpeed*dashKeep), dashDrag)
 	}
 }
 
@@ -780,8 +838,28 @@ func (a *app) updatePhysics(dt float32) {
 		a.airJumps = 1 // walking off a ledge still leaves the air jump
 	}
 
+	if g := a.gliding(); g != a.glideOn {
+		a.glideOn = g
+		if g {
+			a.glideVel = a.glideVel.Mul(0)
+		} else if speed := a.glideVel.Len(); speed > 0.1 {
+			// Keep gliding's momentum after the player lets go or lands.
+			a.setCarry(a.glideVel.Mul(glideKeep), glideDrag)
+		}
+		if a.vrDebug {
+			log.Printf("glide %v at y=%.2f", g, a.rigY)
+		}
+	}
+
 	prevY := a.rigY
-	a.vy -= gravity * dt
+	if a.gliding() {
+		a.vy -= gravity * glideGravity * dt
+		if a.vy < -glideFallSpeed {
+			a.vy = -glideFallSpeed
+		}
+	} else {
+		a.vy -= gravity * dt
+	}
 	a.rigY += a.vy * dt
 	if a.vy <= 0 {
 		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], prevY+0.02); ok && a.rigY <= s {
@@ -801,7 +879,7 @@ func (a *app) updatePhysics(dt float32) {
 		a.vy = 0
 		a.grounded = true
 		a.airJumps = 1
-		a.dashT, a.dashCd, a.dashVel = 0, 0, mgl32.Vec3{}
+		a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 	}
 }
 
@@ -858,14 +936,15 @@ func (a *app) checkGoal() {
 }
 
 // courseSpawns[N] is where course N begins. Course 1 starts on the plaza
-// bridge, so only 2-4 are teleport targets.
-var courseSpawns = [5]struct {
+// bridge, so only 2-5 are teleport targets.
+var courseSpawns = [6]struct {
 	x, z, top, yaw float32
 	name           string
 }{
 	2: {scene.TrampolineStartX, scene.TrampolineStartZ, scene.TrampolineStartTop, 0, "trampoline course"},
 	3: {scene.StepsStartX, scene.StepsStartZ, scene.StepsStartTop, 0, "stone steps"},
 	4: {scene.LongJumpStartX, scene.LongJumpStartZ, scene.LongJumpStartTop, math.Pi / 2, "dash course"},
+	5: {scene.GlideStartX, scene.GlideStartZ, scene.GlideStartTop, 0, "glide course"},
 }
 
 // updateWarp moves the player to the next course once the fireworks have had
@@ -881,7 +960,7 @@ func (a *app) updateWarp() {
 	a.vy = 0
 	a.grounded = true
 	a.airJumps = 1
-	a.dashT, a.dashCd, a.dashVel = 0, 0, mgl32.Vec3{}
+	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 	// Face along the course, whatever way the headset is turned.
 	a.rigYaw = wrapAngle(spawn.yaw - a.headYaw())
 	a.viewPitch = 0

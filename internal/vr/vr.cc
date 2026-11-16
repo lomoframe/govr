@@ -23,6 +23,7 @@ vr::VRActionHandle_t g_actTurn = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actTrigger = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actJump = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actDash = vr::k_ulInvalidActionHandle;
+vr::VRActionHandle_t g_actGlide = vr::k_ulInvalidActionHandle;
 bool g_actionsReady = false;
 
 // HmdMatrix34_t is row-major with the translation in the last column; the
@@ -117,6 +118,7 @@ int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
         {"/actions/govr/in/trigger", &g_actTrigger, "trigger"},
         {"/actions/govr/in/jump", &g_actJump, "jump"},
         {"/actions/govr/in/dash", &g_actDash, "dash"},
+        {"/actions/govr/in/glide", &g_actGlide, "glide"},
     };
     if ((e = input->GetActionSetHandle("/actions/govr", &g_actionSet)) != vr::VRInputError_None) {
         snprintf(err, static_cast<size_t>(errlen), "GetActionSetHandle returned %d", static_cast<int>(e));
@@ -133,7 +135,8 @@ int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
     return 1;
 }
 
-int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, int *jump, int *dash) {
+int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, int *jump, int *dash,
+                    int *glide) {
     if (move_x != nullptr) {
         *move_x = 0.0f;
     }
@@ -152,8 +155,11 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
     if (dash != nullptr) {
         *dash = 0;
     }
+    if (glide != nullptr) {
+        *glide = 0;
+    }
     if (!g_actionsReady || move_x == nullptr || move_y == nullptr || turn_x == nullptr ||
-        trigger == nullptr || jump == nullptr || dash == nullptr) {
+        trigger == nullptr || jump == nullptr || dash == nullptr || glide == nullptr) {
         return 0;
     }
     vr::IVRInput *input = vr::VRInput();
@@ -191,6 +197,10 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
     if (input->GetDigitalActionData(g_actDash, &digital, sizeof(digital), handle) == vr::VRInputError_None &&
         digital.bActive) {
         *dash = digital.bState ? 1 : 0;
+    }
+    if (input->GetDigitalActionData(g_actGlide, &digital, sizeof(digital), handle) == vr::VRInputError_None &&
+        digital.bActive) {
+        *glide = digital.bState ? 1 : 0;
     }
     return 1;
 }

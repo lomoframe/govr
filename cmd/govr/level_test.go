@@ -377,16 +377,44 @@ func TestJumpBudgetResets(t *testing.T) {
 }
 
 // fourthCourse returns the fourth course in play order: the launch pad, the
-// long-jump slabs and the level-four goal.
+// long-jump slabs and the level-four goal. It stops at that goal so the fifth
+// course is not pulled in.
 func fourthCourse(t *testing.T) []scene.Platform {
 	t.Helper()
 	all := scene.Plaza().Platforms
+	first, last := -1, -1
 	for i, p := range all {
-		if p.Level == 3 {
-			return all[i+1:]
+		if first < 0 && p.Level == 3 {
+			first = i + 1
+		}
+		if p.Level == 4 {
+			last = i
+			break
 		}
 	}
-	t.Fatal("level three has no goal platform")
+	if first < 0 || last < first {
+		t.Fatal("level four layout is incomplete")
+	}
+	return all[first : last+1]
+}
+
+// fifthCourse returns the fifth course in play order: the high launch pad,
+// the glide platforms and the level-five goal.
+func fifthCourse(t *testing.T) []scene.Platform {
+	t.Helper()
+	all := scene.Plaza().Platforms
+	for i, p := range all {
+		if p.Level == 4 {
+			var course []scene.Platform
+			for _, c := range all[i+1:] {
+				if !c.Obstacle {
+					course = append(course, c)
+				}
+			}
+			return course
+		}
+	}
+	t.Fatal("level four has no goal platform")
 	return nil
 }
 
@@ -418,6 +446,222 @@ func dashReach() float64 {
 	burst := float64(dashSpeed) * float64(dashDuration)
 	slide := float64(dashSpeed) * float64(dashKeep) / float64(dashDrag)
 	return burst + slide
+}
+
+// fallAirtime is the time from takeoff until the jump falls drop metres below
+// the takeoff height; double spends the air jump at the apex.
+func fallAirtime(drop float64, double bool) float64 {
+	v, g := float64(jumpSpeed), float64(gravity)
+	apex := v * v / (2 * g)
+	if !double {
+		return v/g + math.Sqrt(2*(apex+drop)/g)
+	}
+	return 2*(v/g) + math.Sqrt(2*(2*apex+drop)/g)
+}
+
+// glideReach is how far a jump plus glide travels while dropping to a
+// platform `drop` metres below: walking speed on the climb, glide speed once
+// the fall is capped.
+func glideReach(drop float64) float64 {
+	v, g := float64(jumpSpeed), float64(gravity)
+	apex := v * v / (2 * g)
+	descent := (apex + drop) / float64(glideFallSpeed)
+	return float64(walkSpeed)*(v/g) + float64(glideSpeed)*descent
+}
+
+// pointSegmentDistance is the distance from p to the segment a-b, in the
+// ground plane.
+func pointSegmentDistance(p, a, b [2]float32) float64 {
+	px, pz := float64(p[0]), float64(p[1])
+	ax, az := float64(a[0]), float64(a[1])
+	bx, bz := float64(b[0]), float64(b[1])
+	dx, dz := bx-ax, bz-az
+	l2 := dx*dx + dz*dz
+	if l2 == 0 {
+		return math.Hypot(px-ax, pz-az)
+	}
+	t := ((px-ax)*dx + (pz-az)*dz) / l2
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return math.Hypot(px-(ax+t*dx), pz-(az+t*dz))
+}
+
+// TestGlideObstaclesStandOffTheLine checks the floating spires exist and stay
+// clear of the direct line between platforms: they punish a sloppy line but
+// never make a hop impossible.
+func TestGlideObstaclesStandOffTheLine(t *testing.T) {
+	course := fifthCourse(t)
+	obstacles := 0
+	for _, p := range scene.Plaza().Platforms {
+		if !p.Obstacle {
+			continue
+		}
+		obstacles++
+		clearance := float64(p.Half[0]) + 1.0
+		for i := 1; i < len(course); i++ {
+			d := pointSegmentDistance(p.Center, course[i-1].Center, course[i].Center)
+			if d < clearance {
+				t.Errorf("spire at (%.1f, %.1f) is %.2fm from the hop %d->%d, want at least %.2fm",
+					p.Center[0], p.Center[1], d, i-1, i, clearance)
+			}
+		}
+	}
+	if obstacles < 2 {
+		t.Fatalf("level five has %d floating obstacles, want at least 2", obstacles)
+	}
+}
+
+// TestGlideCourseNeedsTheGlide checks the fifth course against every other
+// movement option: even a double jump plus dash falls short, while a jump plus
+// glide clears each gap.
+func TestGlideCourseNeedsTheGlide(t *testing.T) {
+	course := fifthCourse(t)
+	for i := 1; i < len(course); i++ {
+		from, to := course[i-1], course[i]
+		dx := float64(to.Center[0] - from.Center[0])
+		dz := float64(to.Center[1] - from.Center[1])
+		dist := math.Hypot(dx, dz)
+		ux, uz := dx/dist, dz/dist
+		extFrom := float64(from.Half[0])*math.Abs(ux) + float64(from.Half[1])*math.Abs(uz)
+		extTo := float64(to.Half[0])*math.Abs(ux) + float64(to.Half[1])*math.Abs(uz)
+		gap := dist - extFrom - extTo
+
+		drop := float64(from.Top - to.Top)
+		if drop <= 0 {
+			t.Fatalf("glide platform %d -> %d does not descend", i-1, i)
+		}
+		noGlide := float64(walkSpeed)*fallAirtime(drop, true) + dashReach()
+		glide := glideReach(drop)
+		t.Logf("glide %d->%d gap=%.2f drop=%.1f | dbl+dash=%.2f glide=%.2f need=%.2f",
+			i-1, i, gap, drop, noGlide, glide, gap+0.12)
+		if noGlide >= gap {
+			t.Errorf("glide platform %d -> %d: %.2fm gap is reachable without gliding (%.2fm)",
+				i-1, i, gap, noGlide)
+		}
+		if glide < gap+0.12 {
+			t.Errorf("glide platform %d -> %d: %.2fm gap is too far even gliding (%.2fm)",
+				i-1, i, gap, glide)
+		}
+	}
+}
+
+// TestGlideClearsTheGlideCourse jumps off each pad holding glide and expects to
+// land on the next platform.
+func TestGlideClearsTheGlideCourse(t *testing.T) {
+	course := fifthCourse(t)
+	if last := course[len(course)-1]; last.Level != 5 {
+		t.Fatalf("level five ends on a platform with level %d", last.Level)
+	}
+	dt := float32(1.0 / 120)
+
+	for i := 1; i < len(course); i++ {
+		from, to := course[i-1], course[i]
+		dx := float64(to.Center[0] - from.Center[0])
+		dz := float64(to.Center[1] - from.Center[1])
+		dist := math.Hypot(dx, dz)
+		ux, uz := float32(dx/dist), float32(dz/dist)
+
+		ext := float64(from.Half[0])*math.Abs(float64(ux)) + float64(from.Half[1])*math.Abs(float64(uz))
+		start := float32(ext) - 0.12
+		a := testApp()
+		a.rigPos = mgl32.Vec3{from.Center[0] + ux*start, 0, from.Center[1] + uz*start}
+		a.rigY = from.Top
+		a.grounded = true
+		a.rigYaw = float32(math.Atan2(-float64(ux), -float64(uz)))
+
+		a.tryJump()
+		a.glideHeld = true
+		landed := false
+		for step := 0; step < 1200; step++ {
+			speed := a.moveSpeed()
+			a.moveRig(mgl32.Vec3{ux * speed * dt, 0, uz * speed * dt})
+			a.updatePhysics(dt)
+			if a.grounded {
+				landed = true
+				break
+			}
+		}
+		if !landed {
+			t.Fatalf("glide platform %d -> %d: still airborne after 10s", i-1, i)
+		}
+		if absf(a.rigY-to.Top) > 0.02 {
+			t.Fatalf("glide platform %d -> %d: landed at y=%.2f, want %.2f", i-1, i, a.rigY, to.Top)
+		}
+		if absf(a.rigPos[0]-to.Center[0]) > to.Half[0]+0.15 ||
+			absf(a.rigPos[2]-to.Center[1]) > to.Half[1]+0.15 {
+			t.Fatalf("glide platform %d -> %d: landed at (%.2f, %.2f) outside the target",
+				i-1, i, a.rigPos[0], a.rigPos[2])
+		}
+	}
+}
+
+// TestGlideKeepsMomentum checks a glide hands its speed over to the decaying
+// slide when the player lets go.
+func TestGlideKeepsMomentum(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{0, 0, 0}
+	a.rigY = 100
+	a.grounded = false
+	a.vy = -glideFallSpeed
+	a.glideHeld = true
+	dt := float32(1.0 / 120)
+	dir := mgl32.Vec3{0, 0, -1}
+
+	for i := 0; i < 60; i++ {
+		move := dir.Mul(glideSpeed * dt)
+		a.noteGlideMove(move, dt)
+		a.moveRig(move)
+		a.updatePhysics(dt)
+	}
+	if a.glideVel.Len() < glideSpeed*0.9 {
+		t.Fatalf("glide velocity not tracked: %.2f", a.glideVel.Len())
+	}
+
+	a.glideHeld = false
+	a.updatePhysics(dt)
+	if a.carryVel.Len() < glideSpeed*glideKeep*0.9 {
+		t.Fatalf("no inertia after gliding: %.2f", a.carryVel.Len())
+	}
+
+	before := a.rigPos[2]
+	for i := 0; i < 30; i++ { // 0.25 s
+		a.updatePhysics(dt)
+	}
+	if moved := float64(before - a.rigPos[2]); moved < 0.4 {
+		t.Fatalf("slid only %.2fm after the glide, want visible inertia", moved)
+	}
+}
+
+// TestGlideLimitsFallSpeed pins the terminal velocity while gliding.
+func TestGlideLimitsFallSpeed(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{0, 0, 0}
+	a.rigY = 100
+	a.grounded = false
+	a.glideHeld = true
+	for i := 0; i < 300; i++ {
+		a.updatePhysics(1.0 / 120)
+	}
+	if a.vy > -glideFallSpeed+0.05 {
+		t.Fatalf("glide never reached terminal speed: vy=%.2f", a.vy)
+	}
+	if a.vy < -glideFallSpeed-0.05 {
+		t.Fatalf("glide fall speed %.2f exceeds the cap %.2f", a.vy, glideFallSpeed)
+	}
+
+	b := testApp()
+	b.rigPos = mgl32.Vec3{0, 0, 0}
+	b.rigY = 100
+	b.grounded = false
+	for i := 0; i < 300; i++ {
+		b.updatePhysics(1.0 / 120)
+	}
+	if b.vy >= -5 {
+		t.Fatalf("free fall only reached %.2f m/s, expected a much faster fall", b.vy)
+	}
 }
 
 // TestLongJumpsNeedTheDash checks the fourth course against all three ranges:
@@ -554,8 +798,8 @@ func TestDashKeepsMomentum(t *testing.T) {
 	if a.dashT > 0 {
 		t.Fatalf("burst still running after %.2fs", dashDuration)
 	}
-	if a.dashVel.Len() < 1 {
-		t.Fatalf("no inertia after the burst: speed %.2f", a.dashVel.Len())
+	if a.carryVel.Len() < 1 {
+		t.Fatalf("no inertia after the burst: speed %.2f", a.carryVel.Len())
 	}
 	afterBurst := a.rigPos[2]
 	for i := 0; i < 12; i++ { // 0.1 s

@@ -34,6 +34,9 @@ type Platform struct {
 	Level int
 	// Trampoline launches the player when they touch the deck.
 	Trampoline bool
+	// Obstacle marks a solid block that stands in the way rather than a
+	// platform of the course; tests skip these when walking the course.
+	Obstacle bool
 }
 
 // Scene is a set of parts plus the lighting and sky settings they expect.
