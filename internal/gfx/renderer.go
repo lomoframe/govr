@@ -41,6 +41,9 @@ type Renderer struct {
 	hasPano  bool
 	hasScene bool
 
+	critters    []critterMesh
+	critterDraw []CritterDraw
+
 	sunDir, sunColor, ambient, fogColor mgl32.Vec3
 	fogNear, fogFar                     float32
 
@@ -263,6 +266,86 @@ func markerRing() scene.Part {
 
 // DrawGoalNeon lights the four brazier tips of a goal while the player stands
 // on it. emissive is the pulse amplitude; the tips sit just above the flames.
+// critterMesh is one uploaded animal: a body and a head that pivots at the neck.
+type critterMesh struct {
+	body, head staticPart
+	pivot      mgl32.Vec3
+}
+
+// CritterDraw places one animal in the world for a frame. Head is a pitch in
+// radians, positive pitching the nose down so the animal can graze.
+type CritterDraw struct {
+	Mesh int
+	Pos  mgl32.Vec3
+	Yaw  float32
+	Head float32
+}
+
+// AddCritter uploads an animal mesh and returns its handle.
+func (r *Renderer) AddCritter(c scene.Critter) (int, error) {
+	body, err := uploadStatic(c.Body)
+	if err != nil {
+		return 0, err
+	}
+	head, err := uploadStatic(c.Head)
+	if err != nil {
+		return 0, err
+	}
+	r.critters = append(r.critters, critterMesh{
+		body:  body,
+		head:  head,
+		pivot: mgl32.Vec3{c.Pivot[0], c.Pivot[1], c.Pivot[2]},
+	})
+	return len(r.critters) - 1, nil
+}
+
+// SetCritters replaces the animals drawn by the next Draw call.
+func (r *Renderer) SetCritters(list []CritterDraw) { r.critterDraw = list }
+
+// drawCritters draws every animal with the static pipeline, one model matrix per
+// body and one per head. They use the valley fog so they sit in the same haze as
+// the grass they stand on.
+func (r *Renderer) drawCritters(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
+	if len(r.critterDraw) == 0 || len(r.critters) == 0 {
+		return
+	}
+	gl.UseProgram(uint32(r.staticProg))
+	r.staticProg.Mat4(r.staticLoc.viewProj, viewProj)
+	r.staticProg.Vec3(r.staticLoc.sunDir, r.sunDir[0], r.sunDir[1], r.sunDir[2])
+	r.staticProg.Vec3(r.staticLoc.sunColor, r.sunColor[0], r.sunColor[1], r.sunColor[2])
+	r.staticProg.Vec3(r.staticLoc.ambient, r.ambient[0], r.ambient[1], r.ambient[2])
+	r.staticProg.Vec3(r.staticLoc.fogColor, r.fogColor[0], r.fogColor[1], r.fogColor[2])
+	r.staticProg.Float(r.staticLoc.fogNear, 120)
+	r.staticProg.Float(r.staticLoc.fogFar, 380)
+	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
+	r.staticProg.Vec4(r.staticLoc.tint, 1, 1, 1, 1)
+	r.staticProg.Float(r.staticLoc.emissive, 0)
+
+	for _, d := range r.critterDraw {
+		if d.Mesh < 0 || d.Mesh >= len(r.critters) {
+			continue
+		}
+		m := r.critters[d.Mesh]
+		model := mgl32.Translate3D(d.Pos[0], d.Pos[1], d.Pos[2]).Mul4(mgl32.HomogRotate3DY(d.Yaw))
+		r.staticProg.Mat4(r.staticLoc.model, model)
+		gl.BindVAO(m.body.vao)
+		gl.DrawElements(gl.Triangles, m.body.count, gl.UnsignedInt)
+
+		if d.Head != 0 {
+			model = model.Mul4(mgl32.Translate3D(m.pivot[0], m.pivot[1], m.pivot[2])).
+				Mul4(mgl32.HomogRotate3DX(-d.Head)).
+				Mul4(mgl32.Translate3D(-m.pivot[0], -m.pivot[1], -m.pivot[2]))
+			r.staticProg.Mat4(r.staticLoc.model, model)
+		}
+		gl.BindVAO(m.head.vao)
+		gl.DrawElements(gl.Triangles, m.head.count, gl.UnsignedInt)
+	}
+
+	r.staticProg.Mat4(r.staticLoc.model, mgl32.Ident4())
+	r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
+	r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+}
+
 func (r *Renderer) DrawGoalNeon(view, proj mgl32.Mat4, goal scene.Platform, camPos mgl32.Vec3, emissive float32) {
 	if r.neon.count == 0 || goal.Level == 0 {
 		return
@@ -356,6 +439,7 @@ func (r *Renderer) Draw(view, proj mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32)
 		r.drawPanorama(viewProj)
 		r.drawSky(viewProj)
 		r.drawScene(viewProj, camPos)
+		r.drawCritters(viewProj, camPos)
 	} else {
 		gl.UseProgram(uint32(r.floorProg))
 		gl.BindVAO(r.floorVAO)

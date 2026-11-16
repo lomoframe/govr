@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"log"
 	"math"
+	"math/rand"
 	"os"
 	"runtime"
 
@@ -87,6 +88,8 @@ type app struct {
 	showUntil    float64
 	goalNeon     scene.Platform
 	onGoal       bool
+	animals      []animal
+	rng          *rand.Rand
 	dashHeld     bool
 	teleportHeld bool
 	markerPos    mgl32.Vec3
@@ -205,6 +208,8 @@ func main() {
 	if a.orbit {
 		log.Printf("orbit preview camera (player-follow camera disabled)")
 	}
+	a.rng = rand.New(rand.NewSource(20261116))
+	a.spawnAnimals()
 
 	if *startLevel != 1 {
 		if *startLevel < 1 || *startLevel >= len(courseSpawns) {
@@ -315,6 +320,8 @@ func main() {
 		a.updateFireworks(glfw.GetTime())
 		a.updateGoalNeon()
 		a.updateAudio(a.dt)
+		a.updateAnimals(a.dt)
+		a.pushAnimals()
 		if a.fireworks != nil {
 			a.fireworks.Update(a.dt)
 		}
@@ -487,6 +494,133 @@ const (
 
 // updateDesktop drives the player rig from the keyboard when no headset is
 // driving it: WASD walks, Space hops, the mouse looks around.
+// animal is one critter grazing or wandering the meadow.
+type animal struct {
+	mesh    int
+	pos     mgl32.Vec3
+	yaw     float32
+	speed   float32
+	head    float32 // nose-down pitch, 0 level and ~0.85 grazing
+	grazing bool
+	timer   float32
+	target  mgl32.Vec3
+	phase   float32
+}
+
+// spawnAnimals uploads the animal meshes and scatters the herd over the meadow.
+func (a *app) spawnAnimals() {
+	if a.renderer == nil {
+		return
+	}
+	sheep, err := a.renderer.AddCritter(scene.SheepMesh())
+	if err != nil {
+		log.Printf("sheep mesh: %v", err)
+		return
+	}
+	squirrel, err := a.renderer.AddCritter(scene.SquirrelMesh())
+	if err != nil {
+		log.Printf("squirrel mesh: %v", err)
+		return
+	}
+	scatter := func(mesh, count int, margin, speed float32) {
+		for placed := 0; placed < count; {
+			x := (a.rng.Float32()*2 - 1) * 140
+			z := (a.rng.Float32()*2 - 1) * 140
+			top, ok := scene.ValleyTop(x, z)
+			if !ok || !scene.ValleySpotFree(x, z, margin) {
+				continue
+			}
+			a.animals = append(a.animals, animal{
+				mesh:    mesh,
+				pos:     mgl32.Vec3{x, top, z},
+				yaw:     a.rng.Float32() * 2 * math.Pi,
+				speed:   speed,
+				grazing: true,
+				timer:   1 + a.rng.Float32()*4,
+			})
+			placed++
+		}
+	}
+	scatter(sheep, 16, 5, 0.55)
+	scatter(squirrel, 10, 3, 1.6)
+}
+
+// updateAnimals walks the herd: graze for a few seconds, amble to a nearby patch
+// of open grass, graze again. Everything stays on the terrain.
+func (a *app) updateAnimals(dt float32) {
+	const grazePitch float32 = 0.85
+	for i := range a.animals {
+		an := &a.animals[i]
+		want := float32(0)
+		if an.grazing {
+			want = grazePitch
+		}
+		an.head += (want - an.head) * minf(1, 6*dt)
+
+		if an.grazing {
+			an.timer -= dt
+			if an.timer > 0 {
+				continue
+			}
+			for tries := 0; tries < 10; tries++ {
+				ang := a.rng.Float32() * 2 * math.Pi
+				dist := 3 + a.rng.Float32()*7
+				tx := an.pos[0] + sinf(ang)*dist
+				tz := an.pos[2] + cosf(ang)*dist
+				if scene.ValleySpotFree(tx, tz, 2) {
+					an.target = mgl32.Vec3{tx, 0, tz}
+					an.grazing = false
+					break
+				}
+			}
+			if an.grazing {
+				an.timer = 1.5
+			}
+			continue
+		}
+
+		dx := an.target[0] - an.pos[0]
+		dz := an.target[2] - an.pos[2]
+		d := float32(math.Hypot(float64(dx), float64(dz)))
+		if d < 0.35 {
+			an.grazing = true
+			an.timer = 2 + a.rng.Float32()*5
+			continue
+		}
+		// Forward is (-sin yaw, -cos yaw), so this faces the target.
+		wantYaw := float32(math.Atan2(float64(-dx), float64(-dz)))
+		an.yaw = wrapAngle(an.yaw + wrapAngle(wantYaw-an.yaw)*minf(1, 4*dt))
+		step := an.speed * dt
+		an.pos[0] += dx / d * step
+		an.pos[2] += dz / d * step
+		an.phase += step * 7
+		if top, ok := scene.ValleyTop(an.pos[0], an.pos[2]); ok {
+			an.pos[1] = top
+		}
+	}
+}
+
+// pushAnimals hands the current herd poses to the renderer.
+func (a *app) pushAnimals() {
+	if a.renderer == nil || len(a.animals) == 0 {
+		return
+	}
+	draws := make([]gfx.CritterDraw, 0, len(a.animals))
+	for _, an := range a.animals {
+		y := an.pos[1]
+		if !an.grazing {
+			y += 0.02 * sinf(an.phase)
+		}
+		draws = append(draws, gfx.CritterDraw{
+			Mesh: an.mesh,
+			Pos:  mgl32.Vec3{an.pos[0], y, an.pos[2]},
+			Yaw:  an.yaw,
+			Head: an.head,
+		})
+	}
+	a.renderer.SetCritters(draws)
+}
+
 func (a *app) updateDesktop(dt float32) {
 	if a.orbitCamera() {
 		return
@@ -1579,6 +1713,17 @@ func absf(v float32) float32 {
 
 // wrapAngle folds an angle into (-π, π] so the accumulated rig yaw stays
 // readable in logs and never drifts into large values.
+func sinf(x float32) float32 { return float32(math.Sin(float64(x))) }
+
+func cosf(x float32) float32 { return float32(math.Cos(float64(x))) }
+
+func minf(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func wrapAngle(a float32) float32 {
 	return float32(math.Atan2(math.Sin(float64(a)), math.Cos(float64(a))))
 }

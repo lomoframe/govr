@@ -217,6 +217,16 @@ func (b *builder) sphere(cx, cy, cz, radius float32, rings, segments int, inward
 	}
 }
 
+// shift moves every vertex of a builder, used to put a sub-mesh (an animal's
+// head) into the parent's coordinate space.
+func (b *builder) shift(dx, dy, dz float32) {
+	for i := range b.verts {
+		b.verts[i].Pos[0] += dx
+		b.verts[i].Pos[1] += dy
+		b.verts[i].Pos[2] += dz
+	}
+}
+
 // place turns a builder about the Y axis through the origin, then moves it to
 // at. Courses are authored at the origin heading north, so this is what puts
 // each one on its own side of the plaza.

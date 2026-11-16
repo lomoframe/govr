@@ -21,7 +21,7 @@ func Plaza() *Scene {
 	horizon := [3]float32{0.86, 0.90, 0.94}
 
 	var sky, ground, walls, gates, towers, banners, fountain, lamps builder
-	var valley, foliage, clouds, timber, lettering builder
+	var valley, foliage, clouds, timber, lettering, fire builder
 
 	// --- sky shell ----------------------------------------------------------
 	// The horizon is a painted panorama (see panorama.go) wrapped on an inward
@@ -150,6 +150,8 @@ func Plaza() *Scene {
 	scatter(&foliage, 350, 101, addTree)
 	scatter(&foliage, 220, 211, addBush)
 	scatter(&foliage, 120, 307, addRock)
+	addCamp(&foliage, &fire)
+	addLakeGrass(&foliage)
 	addClouds(&clouds)
 
 	// Author credit: a board under a tree on the grass below the east gate, where
@@ -166,6 +168,8 @@ func Plaza() *Scene {
 	valleyPart.FogNear, valleyPart.FogFar = 120, 380
 	foliagePart := foliage.mesh([4]float32{1, 1, 1, 1}, 0, false)
 	foliagePart.FogNear, foliagePart.FogFar = 120, 380
+	firePart := fire.mesh([4]float32{1, 1, 1, 1}, 1.35, false)
+	firePart.FogNear, firePart.FogFar = 120, 380
 	timberPart := timber.mesh([4]float32{1, 1, 1, 1}, 0, false)
 	timberPart.FogNear, timberPart.FogFar = 120, 380
 	letteringPart := lettering.mesh([4]float32{1, 1, 1, 1}, 1.1, false)
@@ -180,6 +184,7 @@ func Plaza() *Scene {
 			skyPart,
 			valleyPart,
 			foliagePart,
+			firePart,
 			timberPart,
 			letteringPart,
 			clouds.mesh([4]float32{1, 1, 1, 1}, 0, false),

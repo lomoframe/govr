@@ -76,8 +76,7 @@ func addValleyFloor(b *builder) {
 		}
 	}
 
-	waterR := lakeDipR * (1 - lakeWaterDrop/lakeDepth)
-	b.disc(lakeCX, valleyY-lakeWaterDrop, lakeCZ, waterR, 48, [3]float32{0.24, 0.47, 0.58})
+	b.disc(lakeCX, lakeWaterY(), lakeCZ, lakeWaterR(), 48, [3]float32{0.24, 0.47, 0.58})
 }
 
 // addValleyPath lays a sandy trail along valleyPath. Each span is split into
@@ -125,6 +124,9 @@ func scatter(b *builder, count, seed int, place func(*builder, float32, float32,
 		if pathDist(x, z) < 3.5 {
 			continue
 		}
+		if hypotf(x-campX, z-campZ) < 8 {
+			continue // leave the tent camp clear
+		}
 		place(b, x, z, i)
 		placed++
 	}
@@ -165,6 +167,220 @@ func addRock(b *builder, x, z float32, seed int) {
 	base := valleyGround(x, z)
 	gray := lerp3([3]float32{0.42, 0.42, 0.40}, [3]float32{0.58, 0.58, 0.55}, hash01(seed*31+7))
 	b.sphere(x, base+r*0.35, z, r, 3, 5, false, func(t float32) [3]float32 { return shade(gray, 0.9+0.2*t) })
+}
+
+// lakeWaterY / lakeWaterR are the water plane and its radius, derived from the
+// basin shape so the shoreline features can follow it.
+func lakeWaterY() float32 { return valleyY - lakeWaterDrop }
+func lakeWaterR() float32 { return lakeDipR * (1 - lakeWaterDrop/lakeDepth) }
+
+// campX / campZ is the little tent camp on the grass east of the plaza, beside
+// the footpath and the author's sign.
+const (
+	campX float32 = 33
+	campZ float32 = -22
+)
+
+// tentTrims are the accent colours of the tents: cloth is warm canvas, the trim
+// is what makes each one read at a distance.
+var tentTrims = [4][3]float32{
+	{0.78, 0.30, 0.26},
+	{0.20, 0.45, 0.56},
+	{0.84, 0.62, 0.22},
+	{0.34, 0.42, 0.30},
+}
+
+// addCamp pitches a few tents in a loose ring around a campfire, each turned a
+// different way.
+func addCamp(b, fire *builder) {
+	addTent(b, campX, campZ, 0.35, 0, 3)
+	addTent(b, campX+4.2, campZ+1.4, 2.1, 1, 1)
+	addTent(b, campX+2.0, campZ+4.6, -0.9, 2, 2)
+	addTent(b, campX-3.1, campZ+2.2, 1.2, 0, 0)
+	addCampfire(b, fire, campX+0.9, campZ+2.4)
+}
+
+// addCampfire builds the stone ring, the crossed logs and the flames. Flames go
+// into their own emissive builder because the valley part is plain lit geometry.
+func addCampfire(b, fire *builder, x, z float32) {
+	base := valleyGround(x, z)
+	ember := [3]float32{0.55, 0.22, 0.10}
+	for i := 0; i < 9; i++ {
+		a := 2 * math.Pi * float64(i) / 9
+		sx := x + sinf(float32(a))*0.74
+		sz := z + cosf(float32(a))*0.74
+		b.sphere(sx, base+0.1, sz, 0.19, 3, 5, false,
+			func(float32) [3]float32 { return [3]float32{0.46, 0.45, 0.43} })
+	}
+	// Logs laid across each other, plus the glowing embers under them.
+	for i, yaw := range []float32{0.3, 1.35, 2.4} {
+		b.box([3]float32{x, base + 0.17 + float32(i)*0.05, z}, [3]float32{1.25, 0.14, 0.14}, yaw, [3]float32{0.32, 0.22, 0.14})
+	}
+	fire.disc(x, base+0.06, z, 0.52, 10, ember)
+	fire.cone(x, base+0.1, z, 0.36, 1.0, 6, [3]float32{0.95, 0.48, 0.14})
+	fire.cone(x, base+0.24, z, 0.24, 0.72, 6, [3]float32{0.98, 0.72, 0.24})
+	fire.cone(x, base+0.36, z, 0.12, 0.44, 5, [3]float32{1.0, 0.92, 0.66})
+}
+
+// ValleySpotFree reports whether (x, z) is open meadow: inside the floor, off
+// the lake, the footpath and the tent camp. Used for animal grazing spots.
+func ValleySpotFree(x, z, margin float32) bool {
+	if hypotf(x, z+8) > valleyRadius-margin {
+		return false
+	}
+	if hypotf(x-lakeCX, z-lakeCZ) < lakeDipR+margin {
+		return false
+	}
+	if pathDist(x, z) < 3.5 {
+		return false
+	}
+	if hypotf(x-campX, z-campZ) < 8+margin {
+		return false
+	}
+	return true
+}
+
+// addSheep builds one sheep: a woolly body, dark head and four little legs.
+func addSheep(b *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	fwd := rotateY([3]float32{0, 0, 0.62}, yaw)
+	wool := [3]float32{0.93, 0.91, 0.86}
+	dark := [3]float32{0.24, 0.22, 0.20}
+	legs := [][2]float32{{0.3, 0.34}, {-0.3, 0.34}, {0.3, -0.34}, {-0.3, -0.34}}
+	for _, l := range legs {
+		off := rotateY([3]float32{l[0], 0, l[1]}, yaw)
+		b.box([3]float32{x + off[0], base + 0.28, z + off[2]}, [3]float32{0.13, 0.56, 0.13}, yaw, dark)
+	}
+	b.sphere(x, base+0.82, z, 0.46, 4, 7, false, func(float32) [3]float32 { return wool })
+	b.sphere(x+fwd[0], base+0.95, z+fwd[2], 0.24, 4, 6, false, func(float32) [3]float32 { return dark })
+	for _, side := range []float32{-1, 1} {
+		ear := rotateY([3]float32{side * 0.2, 0, 0.05}, yaw)
+		b.sphere(x+fwd[0]+ear[0], base+1.06, z+fwd[2]+ear[2], 0.09, 3, 5, false,
+			func(float32) [3]float32 { return [3]float32{0.72, 0.68, 0.62} })
+	}
+	back := rotateY([3]float32{0, 0, -0.5}, yaw)
+	b.sphere(x+back[0], base+0.9, z+back[2], 0.14, 3, 5, false, func(float32) [3]float32 { return wool })
+}
+
+// addSquirrel builds one squirrel: a small body with a big curling tail.
+func addSquirrel(b *builder, x, z, yaw float32) {
+	base := valleyGround(x, z)
+	fur := [3]float32{0.58, 0.36, 0.20}
+	belly := [3]float32{0.78, 0.60, 0.40}
+	fwd := rotateY([3]float32{0, 0, 0.24}, yaw)
+	back := rotateY([3]float32{0, 0, -0.2}, yaw)
+	b.sphere(x, base+0.24, z, 0.21, 3, 6, false, func(float32) [3]float32 { return fur })
+	b.sphere(x+fwd[0], base+0.42, z+fwd[2], 0.14, 3, 6, false, func(float32) [3]float32 { return belly })
+	// Tail: three blobs climbing behind the body.
+	tail := [][3]float32{{-0.24, 0.34, 0.17}, {-0.38, 0.52, 0.14}, {-0.44, 0.70, 0.10}}
+	for _, t := range tail {
+		off := rotateY([3]float32{0, 0, t[0]}, yaw)
+		b.sphere(x+off[0], base+t[1], z+off[2], t[2], 3, 6, false,
+			func(float32) [3]float32 { return [3]float32{0.66, 0.44, 0.26} })
+	}
+	b.sphere(x+back[0]*0.5, base+0.52, z+back[2]*0.5, 0.05, 2, 4, false,
+		func(float32) [3]float32 { return [3]float32{0.18, 0.14, 0.12} })
+}
+
+// addLakeGrass plants grass tufts and reeds along the shoreline.
+func addLakeGrass(b *builder) {
+	grass := [3]float32{0.30, 0.47, 0.22}
+	reed := [3]float32{0.34, 0.42, 0.24}
+	head := [3]float32{0.42, 0.30, 0.18}
+	water := lakeWaterY()
+	for i := 0; i < 220; i++ {
+		a := 2 * math.Pi * float64(hash01(i*7+3))
+		r := lakeWaterR()*0.8 + (lakeDipR-lakeWaterR()*0.8)*hash01(i*11+5)
+		x := lakeCX + sinf(float32(a))*r
+		z := lakeCZ + cosf(float32(a))*r
+		h := valleyGround(x, z)
+		if h < water-0.4 || h > water+2.2 {
+			continue // only the band where the shore meets the water
+		}
+		if hash01(i*13+7) < 0.55 {
+			for blade := 0; blade < 4; blade++ {
+				bx := x + (hash01(i*17+blade)-0.5)*0.5
+				bz := z + (hash01(i*19+blade)-0.5)*0.5
+				bh := 0.35 + 0.35*hash01(i*23+blade)
+				b.cone(bx, valleyGround(bx, bz), bz, 0.07, bh, 4, shade(grass, 0.9+0.2*hash01(i+blade)))
+			}
+			continue
+		}
+		// Reeds: thin stalks with a brown seed head.
+		for stalk := 0; stalk < 3; stalk++ {
+			bx := x + (hash01(i*29+stalk)-0.5)*0.6
+			bz := z + (hash01(i*31+stalk)-0.5)*0.6
+			bh := 0.9 + 0.5*hash01(i*37+stalk)
+			by := valleyGround(bx, bz)
+			b.cylinder([3]float32{bx, by + bh/2, bz}, 0.035, bh, 4, reed)
+			b.cylinder([3]float32{bx, by + bh + 0.07, bz}, 0.075, 0.16, 4, head)
+		}
+	}
+}
+
+// tentQuad / tentTri emit both windings: a tent is a thin shell that has to read
+// from every side, and the interior shows through the open door.
+func tentQuad(b *builder, p0, p1, p2, p3 [3]float32, c [3]float32) {
+	b.quad(p0, p1, p2, p3, c)
+	b.quad(p0, p3, p2, p1, c)
+}
+
+func tentTri(b *builder, p0, p1, p2 [3]float32, c [3]float32) {
+	b.tri(p0, p1, p2, c)
+	b.tri(p0, p2, p1, c)
+}
+
+// addTent builds one canvas tent: kind 0 is a ridge tent, 1 a bell tent and 2 a
+// cone teepee.
+func addTent(b *builder, x, z float32, yaw float32, kind, seed int) {
+	base := valleyGround(x, z)
+	canvas := lerp3([3]float32{0.84, 0.80, 0.70}, [3]float32{0.95, 0.92, 0.84}, hash01(seed*17+5))
+	trim := tentTrims[seed%len(tentTrims)]
+	at := func(lx, ly, lz float32) [3]float32 {
+		o := rotateY([3]float32{lx, ly, lz}, yaw)
+		return [3]float32{x + o[0], base + o[1], z + o[2]}
+	}
+
+	switch kind {
+	case 0: // ridge tent
+		const w, l, h float32 = 1.25, 1.6, 1.9
+		tentQuad(b, at(-w, 0, -l), at(-w, 0, l), at(0, h, l), at(0, h, -l), canvas)
+		tentQuad(b, at(w, 0, -l), at(0, h, -l), at(0, h, l), at(w, 0, l), canvas)
+		tentTri(b, at(w, 0, -l), at(-w, 0, -l), at(0, h, -l), canvas)
+		tentTri(b, at(w, 0, l), at(0, h, l), at(-w, 0, l), canvas)
+		// Door flap, hung slightly proud of the front face.
+		tentTri(b, at(0.58, 0, -l-0.02), at(-0.58, 0, -l-0.02), at(0, 1.45, -l-0.02), levelColors.woodDark)
+		// Ridge pole sticking out at both ends, plus a canvas skirt in trim.
+		b.box(at(0, h+0.04, 0), [3]float32{0.07, 0.07, 2*l + 0.5}, yaw, levelColors.woodDark)
+		b.box(at(0, 0.07, 0), [3]float32{2*w + 0.12, 0.14, 2*l + 0.12}, yaw, trim)
+		tentFlag(b, at(0, h+0.08, -l-0.25), yaw, trim)
+
+	case 1: // bell tent: canvas drum with a cone roof
+		const r, skirt, roofH float32 = 1.45, 0.95, 1.0
+		b.cylinder([3]float32{x, base + skirt/2, z}, r, skirt, 9, canvas)
+		b.cone(x, base+skirt, z, r*1.03, roofH, 9, canvas)
+		b.cylinder([3]float32{x, base + skirt, z}, r*1.04, 0.13, 9, trim)
+		// Doorway: a dark panel facing the camp.
+		b.box(at(0, 0.55, -r*0.99), [3]float32{0.8, 1.05, 0.06}, yaw, levelColors.woodDark)
+		tentFlag(b, at(0, skirt+roofH+0.02, 0), yaw, trim)
+
+	case 2: // teepee
+		b.cone(x, base, z, 1.5, 2.5, 9, canvas)
+		b.cone(x, base+2.05, z, 0.38, 0.55, 6, levelColors.woodDark)
+		b.cylinder([3]float32{x, base + 0.07, z}, 1.52, 0.14, 9, trim)
+		tentFlag(b, at(0, 2.62, 0), yaw, trim)
+	}
+}
+
+// tentFlag plants a small pennant on a stick so the camp reads at a distance.
+func tentFlag(b *builder, top [3]float32, yaw float32, color [3]float32) {
+	const poleH float32 = 0.75
+	b.box([3]float32{top[0], top[1] + poleH/2, top[2]}, [3]float32{0.045, poleH, 0.045}, yaw, levelColors.woodDark)
+	base := [3]float32{top[0], top[1] + poleH, top[2]}
+	dir := rotateY([3]float32{0.6, 0, 0}, yaw)
+	low := [3]float32{base[0], base[1] - 0.36, base[2]}
+	tip := [3]float32{base[0] + dir[0], base[1] - 0.06, base[2] + dir[2]}
+	tentTri(b, base, low, tip, color)
 }
 
 // addClouds scatters low-poly puffs overhead. They are just spheres of slightly
