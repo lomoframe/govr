@@ -1,5 +1,6 @@
 // Package audio plays the game's procedurally synthesised sounds: fireworks,
-// landing thuds, boost whooshes and a looping glide wind.
+// landing thuds, boost whooshes, a looping glide wind and the applause that
+// celebrates clearing a course.
 package audio
 
 /*
@@ -18,6 +19,7 @@ const (
 	Firework Clip = C.GOVR_CLIP_FIREWORK
 	Landing  Clip = C.GOVR_CLIP_LANDING
 	Boost    Clip = C.GOVR_CLIP_BOOST
+	Cheer    Clip = C.GOVR_CLIP_CHEER
 )
 
 var ready bool

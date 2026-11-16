@@ -9,6 +9,7 @@ extern "C" {
 #define GOVR_CLIP_FIREWORK 0
 #define GOVR_CLIP_LANDING 1
 #define GOVR_CLIP_BOOST 2
+#define GOVR_CLIP_CHEER 3
 
 /* Opens the default OpenAL device and synthesises every clip. Returns 1 on
  * success and leaves a reason in err otherwise. */

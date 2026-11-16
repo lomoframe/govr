@@ -1166,9 +1166,11 @@ func (a *app) checkGoal() {
 			absf(a.rigPos[2]-p.Center[1]) <= p.Half[1] {
 			a.cleared[p.Level] = true
 			a.fireworks.Start(mgl32.Vec3{p.Center[0], p.Top, p.Center[1]})
+			// Three seconds of applause, whistles and whoops under the fireworks.
+			audio.Play(audio.Cheer, 0.95)
 			a.showGoal = p
 			a.showUntil = glfw.GetTime() + showSeconds
-			log.Printf("level %d clear: fireworks over the goal platform", p.Level)
+			log.Printf("level %d clear: fireworks and applause over the goal platform", p.Level)
 			if next := p.Level + 1; next < len(courseSpawns) {
 				a.warpAt = glfw.GetTime() + warpDelay
 				a.warpLevel = next
