@@ -47,7 +47,7 @@ func TestLevelGapsAreJumpable(t *testing.T) {
 		gap := dist - extFrom - extTo
 
 		rise := float64(to.Top - from.Top)
-		v, g, speed := float64(jumpSpeed), float64(gravity), float64(walkSpeed)
+		v, g, speed := float64(jumpSpeed), float64(gravity), float64(airSpeed)
 		var airtime float64
 		if rise > 0 {
 			disc := v*v - 2*g*rise
@@ -90,7 +90,7 @@ func TestEverySlabIsReachableByJumping(t *testing.T) {
 		a.tryJump()
 		landed := false
 		for step := 0; step < 600; step++ {
-			a.moveRig(mgl32.Vec3{ux * walkSpeed * dt, 0, uz * walkSpeed * dt})
+			a.moveRig(mgl32.Vec3{ux * airSpeed * dt, 0, uz * airSpeed * dt})
 			a.updatePhysics(dt)
 			if a.grounded {
 				landed = true
@@ -132,7 +132,7 @@ func TestJumpReachesFirstSlab(t *testing.T) {
 
 	a.tryJump()
 	for i := 0; i < 400 && !a.grounded; i++ {
-		a.moveRig(mgl32.Vec3{0, 0, -walkSpeed * dt})
+		a.moveRig(mgl32.Vec3{0, 0, -airSpeed * dt})
 		a.updatePhysics(dt)
 	}
 	if !a.grounded {
@@ -151,9 +151,12 @@ func TestGateOpensToBridge(t *testing.T) {
 	a := testApp()
 	a.rigPos = mgl32.Vec3{0, 0, -19}
 
-	for i := 0; i < 300; i++ {
-		a.moveRig(mgl32.Vec3{0, 0, -walkSpeed * 0.02})
-		a.updatePhysics(0.02)
+	// Walk 8 m north: out of the plaza, through the gate and onto the bridge.
+	const dt = 0.02
+	dist := 8.0
+	for i := 0; i < int(dist/(float64(walkSpeed)*dt)); i++ {
+		a.moveRig(mgl32.Vec3{0, 0, -walkSpeed * dt})
+		a.updatePhysics(dt)
 	}
 	if a.rigPos[2] >= scene.GateZ {
 		t.Fatalf("stuck at z=%.2f, expected to pass the gate at %.2f", a.rigPos[2], scene.GateZ)
@@ -264,6 +267,32 @@ func TestHoppingOnTheGrassDoesNotStallTheReset(t *testing.T) {
 	t.Fatal("hopping on the grass stalled the reset")
 }
 
+// TestCoursesAreSpreadApart keeps one course's goal well clear of the next
+// course's start. They used to sit 8–11 m apart along the north line, close
+// enough that players kept trying to jump across a gap that cannot be cleared.
+func TestCoursesAreSpreadApart(t *testing.T) {
+	const minGap = 25.0
+	world := scene.Plaza()
+	for level := 1; level < len(courseSpawns)-1; level++ {
+		var goal scene.Platform
+		found := false
+		for _, p := range world.Platforms {
+			if p.Level == level {
+				goal, found = p, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("level %d has no goal platform", level)
+		}
+		next := courseSpawns[level+1]
+		gap := math.Hypot(float64(next.x-goal.Center[0]), float64(next.z-goal.Center[1]))
+		if gap < minGap {
+			t.Fatalf("level %d goal is only %.1f m from level %d's start", level, gap, level+1)
+		}
+	}
+}
+
 // TestPlazaWallClamp keeps the player inside the stonework between the gates.
 func TestPlazaWallClamp(t *testing.T) {
 	a := testApp()
@@ -342,7 +371,7 @@ func stepsCourse(t *testing.T) []scene.Platform {
 // jump has to be spent mid-flight.
 func TestStepsNeedTheDoubleJump(t *testing.T) {
 	course := stepsCourse(t)
-	v, g, speed := float64(jumpSpeed), float64(gravity), float64(walkSpeed)
+	v, g, speed := float64(jumpSpeed), float64(gravity), float64(airSpeed)
 	for i := 1; i < len(course); i++ {
 		from, to := course[i-1], course[i]
 		dx := float64(to.Center[0] - from.Center[0])
@@ -404,7 +433,7 @@ func TestDoubleJumpClearsTheStoneSteps(t *testing.T) {
 				a.tryJump() // spend the air jump at the apex
 				second = true
 			}
-			a.moveRig(mgl32.Vec3{ux * walkSpeed * dt, 0, uz * walkSpeed * dt})
+			a.moveRig(mgl32.Vec3{ux * airSpeed * dt, 0, uz * airSpeed * dt})
 			a.updatePhysics(dt)
 			if a.grounded {
 				landed = true
@@ -556,7 +585,7 @@ func glideReach(drop float64) float64 {
 	v, g := float64(jumpSpeed), float64(gravity)
 	apex := v * v / (2 * g)
 	descent := (apex + drop) / float64(glideFallSpeed)
-	return float64(walkSpeed)*(v/g) + float64(glideSpeed)*descent
+	return float64(airSpeed)*(v/g) + float64(glideSpeed)*descent
 }
 
 // pointSegmentDistance is the distance from p to the segment a-b, in the
@@ -623,7 +652,7 @@ func TestGlideCourseNeedsTheGlide(t *testing.T) {
 		if drop <= 0 {
 			t.Fatalf("glide platform %d -> %d does not descend", i-1, i)
 		}
-		noGlide := float64(walkSpeed)*fallAirtime(drop, true) + dashReach()
+		noGlide := float64(airSpeed)*fallAirtime(drop, true) + dashReach()
 		glide := glideReach(drop)
 		t.Logf("glide %d->%d gap=%.2f drop=%.1f | dbl+dash=%.2f glide=%.2f need=%.2f",
 			i-1, i, gap, drop, noGlide, glide, gap+0.12)
@@ -958,7 +987,7 @@ func TestGlideLimitsFallSpeed(t *testing.T) {
 // air dash clears every gap.
 func TestLongJumpsNeedTheDash(t *testing.T) {
 	course := fourthCourse(t)
-	speed := float64(walkSpeed)
+	speed := float64(airSpeed)
 	dash := dashReach()
 	for i := 1; i < len(course); i++ {
 		from, to := course[i-1], course[i]
@@ -1024,7 +1053,7 @@ func TestDoubleJumpPlusDashClearsTheLongJumps(t *testing.T) {
 				a.tryDash()
 				dashed = true
 			}
-			a.moveRig(mgl32.Vec3{ux * walkSpeed * dt, 0, uz * walkSpeed * dt})
+			a.moveRig(mgl32.Vec3{ux * airSpeed * dt, 0, uz * airSpeed * dt})
 			a.updatePhysics(dt)
 			if a.grounded {
 				landed = true
@@ -1137,7 +1166,7 @@ func TestTrampolineGapsAreBounceable(t *testing.T) {
 		extTo := float64(to.Half[0])*math.Abs(ux) + float64(to.Half[1])*math.Abs(uz)
 
 		rise := float64(to.Top - from.Top)
-		v, g, speed := float64(bounceSpeed), float64(gravity), float64(walkSpeed)
+		v, g, speed := float64(bounceSpeed), float64(gravity), float64(airSpeed)
 		disc := v*v - 2*g*rise
 		if disc <= 0 {
 			t.Fatalf("platform %d is %.2fm higher than the bounce apex", i, rise)
@@ -1177,7 +1206,7 @@ func TestTrampolineCourseCarriesThePlayerToTheGoal(t *testing.T) {
 		landed := false
 		for step := 0; step < 600; step++ {
 			descending := a.vy <= 0
-			a.moveRig(dir.Mul(walkSpeed * dt))
+			a.moveRig(dir.Mul(airSpeed * dt))
 			a.updatePhysics(dt)
 			if descending && absf(a.rigY-to.Top) <= 0.05 &&
 				absf(a.rigPos[0]-to.Center[0]) <= to.Half[0]+0.14 &&

@@ -77,7 +77,7 @@ func NewFireworks() (*Fireworks, error) {
 func (f *Fireworks) Start(origin mgl32.Vec3) {
 	f.active = true
 	f.origin = origin
-	f.timer = 0.15
+	f.timer = 0.05
 }
 
 // Update advances the particles by dt seconds. Stopping the show only stops
@@ -91,7 +91,7 @@ func (f *Fireworks) Update(dt float32) {
 	if f.active {
 		f.timer -= dt
 		if f.timer <= 0 {
-			f.timer = 0.5 + f.rng.Float32()*0.7
+			f.timer = 0.22 + f.rng.Float32()*0.26
 			f.launch()
 		}
 	}

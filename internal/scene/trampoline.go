@@ -8,10 +8,11 @@ import "math"
 // airspace with the sky bridge.
 
 const (
-	// TrampolineStartX/Z/Top is where the player is put down after clearing
-	// level one; it is also the respawn point for this course.
-	TrampolineStartX   = 0.0
-	TrampolineStartZ   = -70.5
+	// TrampolineStartX/Z/Top is where the course begins in the world: east of the
+	// plaza, running further east. The geometry below is authored at the origin
+	// heading north and courseFrame turns it into place.
+	TrampolineStartX   = 95.0
+	TrampolineStartZ   = -8.0
 	TrampolineStartTop = 2.1
 )
 
@@ -21,7 +22,7 @@ const trampolineDeck float32 = 1.05
 
 func trampolineLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	c := levelColors
-	startZ := float32(TrampolineStartZ)
+	startZ := float32(0)
 	startTop := float32(TrampolineStartTop)
 
 	var platforms []Platform
@@ -52,31 +53,34 @@ func trampolineLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	// --- trampolines --------------------------------------------------------
 	// Decks climb 0.6 m per hop with their centres 3.6 m apart: one bounce
 	// (apex ~4.4 m) carries the player to the next deck even from its edge.
-	decks := []struct{ x, z, top float32 }{
-		{0.00, -73.45, 2.1},
-		{0.00, -77.05, 2.7},
-		{0.35, -80.65, 3.3},
-		{-0.35, -84.25, 3.9},
-		{0.35, -87.85, 4.5},
-		{-0.35, -91.45, 5.1},
+	// Offsets are relative to the pad so moving the course only means editing
+	// TrampolineStartZ.
+	decks := []struct{ x, dz, top float32 }{
+		{0.00, -2.95, 2.1},
+		{0.00, -6.55, 2.7},
+		{0.35, -10.15, 3.3},
+		{-0.35, -13.75, 3.9},
+		{0.35, -17.35, 4.5},
+		{-0.35, -20.95, 5.1},
 	}
 	for _, d := range decks {
+		z := startZ + d.dz
 		// Steel ring, glowing elastic deck and the suspension under it.
-		goldTrim.cylinder([3]float32{d.x, d.top - 0.12, d.z}, trampolineDeck+0.12, 0.24, 16, c.gold)
-		glow.disc(d.x, d.top+0.02, d.z, trampolineDeck, 16, c.pad)
-		stoneTrim.cylinder([3]float32{d.x, d.top - 0.44, d.z}, trampolineDeck*0.5, 0.4, 10, c.iron)
-		rock.cone(d.x, d.top-2.6, d.z, trampolineDeck*0.8, 1.8, 8, c.stoneDark)
+		goldTrim.cylinder([3]float32{d.x, d.top - 0.12, z}, trampolineDeck+0.12, 0.24, 16, c.gold)
+		glow.disc(d.x, d.top+0.02, z, trampolineDeck, 16, c.pad)
+		stoneTrim.cylinder([3]float32{d.x, d.top - 0.44, z}, trampolineDeck*0.5, 0.4, 10, c.iron)
+		rock.cone(d.x, d.top-2.6, z, trampolineDeck*0.8, 1.8, 8, c.stoneDark)
 		for _, deg := range []float64{0, 90, 180, 270} {
 			a := deg * math.Pi / 180
 			sx := d.x + float32(math.Cos(a))*(trampolineDeck-0.1)
-			sz := d.z + float32(math.Sin(a))*(trampolineDeck-0.1)
+			sz := z + float32(math.Sin(a))*(trampolineDeck-0.1)
 			goldTrim.cylinder([3]float32{sx, d.top - 0.36, sz}, 0.06, 0.45, 6, c.gold)
 		}
-		glow.sphere(d.x, d.top-0.78, d.z, 0.11, 3, 6, false,
+		glow.sphere(d.x, d.top-0.78, z, 0.11, 3, 6, false,
 			func(float32) [3]float32 { return c.pad })
 
 		platforms = append(platforms, Platform{
-			Center:     [2]float32{d.x, d.z},
+			Center:     [2]float32{d.x, z},
 			Half:       [2]float32{trampolineDeck, trampolineDeck},
 			Top:        d.top,
 			Trampoline: true,
@@ -84,7 +88,7 @@ func trampolineLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	}
 
 	// --- goal ---------------------------------------------------------------
-	const goalZ = float32(-95.45)
+	goalZ := startZ - 24.95
 	const goalTop = float32(5.7)
 	addGoalIsland(rock, stoneTrim, goldTrim, glow, 0, goalTop, goalZ, 2.85)
 	platforms = append(platforms, Platform{

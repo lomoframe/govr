@@ -52,6 +52,7 @@ type app struct {
 	rigY       float32
 	vy         float32
 	grounded   bool
+	turnArmed  bool
 	jumpHeld   bool
 	viewPitch  float32
 	orbit      bool
@@ -193,6 +194,7 @@ func main() {
 		vrDebug:    *vrDebug,
 		rigPos:     mgl32.Vec3{0, 0, 0},
 		grounded:   true,
+		turnArmed:  true,
 		orbit:      *orbitCam,
 		platforms:  platforms,
 		rings:      rings,
@@ -431,8 +433,21 @@ func (a *app) handleInput() {
 func (a *app) orbitCamera() bool { return a.orbit || !a.hasScene }
 
 const (
-	walkSpeed = 2.2 // metres per second on the left stick or WASD
-	turnSpeed = 1.9 // radians per second on the right stick
+	// walkSpeed is the stick speed while standing on something. The player asked
+	// for a brisker walk, so it is 50% up on the old 2.2 m/s.
+	walkSpeed = 3.3 // metres per second on the left stick or WASD
+	// airSpeed keeps the old pace in the air: every course gap is calibrated
+	// against the air-step reach (cmd/govr/level_test.go), so raising this would
+	// quietly let a single jump clear the stone steps.
+	airSpeed = 2.2
+	// snapTurn is how far one flick of the right stick turns. Continuous yaw in
+	// first person is the classic comfort problem; snapping 30° at a time is what
+	// most VR titles default to.
+	snapTurn float32 = math.Pi / 6
+	// turnOn is the stick deflection that triggers a snap; turnOff is how far it
+	// has to fall back before the next one can fire, so one push = one step.
+	turnOn    = 0.6
+	turnOff   = 0.25
 	gravity   = 11.0
 	jumpSpeed = 5.6
 	stepUp    = 0.35
@@ -467,7 +482,7 @@ const (
 	// warpDelay is how long the fireworks play before the next teleport.
 	warpDelay = 6.0
 	// showSeconds caps a clear show even if the player stays on the goal.
-	showSeconds = 10.0
+	showSeconds = 5.0
 )
 
 // updateDesktop drives the player rig from the keyboard when no headset is
@@ -560,6 +575,37 @@ func (a *app) debugControllers() {
 		a.dbgStick[0], a.dbgStick[1], a.dbgMove[0], a.dbgMove[2])
 }
 
+// turnBy yaws the rig in place. The rotation pivots around the tracked head
+// rather than the play-space origin: a player standing half a metre off centre
+// would otherwise be swung through a metre-wide arc, which reads as sideways
+// translation and is far more nauseating than the turn itself.
+func (a *app) turnBy(delta float32) {
+	a.turnByPivot(a.headOffset(), delta)
+}
+
+// headOffset is the tracked head's horizontal offset inside the play space.
+func (a *app) headOffset() mgl32.Vec3 {
+	if a.vrActive {
+		if p, ok := vr.Pose(0); ok {
+			return mgl32.Vec3{p[12], 0, p[14]}
+		}
+	}
+	return mgl32.Vec3{}
+}
+
+// turnByPivot is turnBy with the pivot point passed in, so the comfort maths can
+// be tested without a headset.
+func (a *app) turnByPivot(head mgl32.Vec3, delta float32) {
+	pivot := func() mgl32.Vec3 {
+		return a.player().Mul4x1(mgl32.Vec4{head[0], 0, head[2], 1}).Vec3()
+	}
+	before := pivot()
+	a.rigYaw = wrapAngle(a.rigYaw + delta)
+	after := pivot()
+	a.rigPos = a.rigPos.Add(mgl32.Vec3{before[0] - after[0], 0, before[2] - after[2]})
+	a.prevZ = a.rigPos[2]
+}
+
 // facingYaw is where the player actually looks: the rig yaw plus the tracked
 // head yaw. Locomotion uses it so "stick forward" always means "where my head
 // points" instead of the standing-space axis the rig happens to sit on.
@@ -621,8 +667,18 @@ func (a *app) updateFromController(dt float32) {
 		a.inputDir = mgl32.Vec3{}
 	}
 
-	if turnX != 0 {
-		a.rigYaw = wrapAngle(a.rigYaw - turnX*dt*turnSpeed)
+	// Snap turn: one push rotates 30° and the stick must come back to neutral
+	// before the next step, so holding the stick does not spin the view.
+	switch {
+	case a.turnArmed && absf(turnX) > turnOn:
+		delta := snapTurn
+		if turnX > 0 {
+			delta = -snapTurn
+		}
+		a.turnBy(delta)
+		a.turnArmed = false
+	case !a.turnArmed && absf(turnX) < turnOff:
+		a.turnArmed = true
 	}
 
 	if trigger > 0.3 {
@@ -852,7 +908,9 @@ func (a *app) updateAudio(dt float32) {
 	if a.fireworks != nil {
 		if n := a.fireworks.Explosions(); n != a.lastBoom {
 			a.lastBoom = n
-			audio.Play(audio.Firework, 0.85)
+			// Denser show means more bursts at once; trim each one so the mix
+			// stays readable instead of turning into one loud roar.
+			audio.Play(audio.Firework, 0.62)
 		}
 	}
 
@@ -939,6 +997,9 @@ func unlocksAt(course int) string {
 func (a *app) moveSpeed() float32 {
 	if a.gliding() {
 		return glideSpeed
+	}
+	if !a.grounded {
+		return airSpeed
 	}
 	return walkSpeed
 }
@@ -1187,8 +1248,8 @@ var courseSpawns = [7]struct {
 	x, z, top, yaw float32
 	name           string
 }{
-	2: {scene.TrampolineStartX, scene.TrampolineStartZ, scene.TrampolineStartTop, 0, "trampoline course"},
-	3: {scene.StepsStartX, scene.StepsStartZ, scene.StepsStartTop, 0, "stone steps"},
+	2: {scene.TrampolineStartX, scene.TrampolineStartZ, scene.TrampolineStartTop, -math.Pi / 2, "trampoline course"},
+	3: {scene.StepsStartX, scene.StepsStartZ, scene.StepsStartTop, math.Pi, "stone steps"},
 	4: {scene.LongJumpStartX, scene.LongJumpStartZ, scene.LongJumpStartTop, math.Pi / 2, "dash course"},
 	5: {scene.GlideStartX, scene.GlideStartZ, scene.GlideStartTop, 0, "glide course"},
 	6: {scene.RingStartX, scene.RingStartZ, scene.RingStartTop, 0, "boost rings"},

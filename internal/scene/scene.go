@@ -217,6 +217,28 @@ func (b *builder) sphere(cx, cy, cz, radius float32, rings, segments int, inward
 	}
 }
 
+// place turns a builder about the Y axis through the origin, then moves it to
+// at. Courses are authored at the origin heading north, so this is what puts
+// each one on its own side of the plaza.
+func (b *builder) place(yaw float32, at [2]float32) {
+	c, s := float32(math.Cos(float64(yaw))), float32(math.Sin(float64(yaw)))
+	for i := range b.verts {
+		p := b.verts[i].Pos
+		b.verts[i].Pos = [3]float32{at[0] + c*p[0] + s*p[2], p[1], at[1] - s*p[0] + c*p[2]}
+		n := b.verts[i].Normal
+		b.verts[i].Normal = [3]float32{c*n[0] + s*n[2], n[1], -s*n[0] + c*n[2]}
+	}
+}
+
+// appendFrom appends another builder's geometry, rebasing its indices.
+func (b *builder) appendFrom(src *builder) {
+	base := uint32(len(b.verts))
+	b.verts = append(b.verts, src.verts...)
+	for _, i := range src.idx {
+		b.idx = append(b.idx, i+base)
+	}
+}
+
 // mesh finalises a builder into a Part.
 func (b *builder) mesh(tint [4]float32, emissive float32, unlit bool) Part {
 	return Part{Vertices: b.verts, Indices: b.idx, Tint: tint, Emissive: emissive, Unlit: unlit}

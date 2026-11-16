@@ -44,6 +44,49 @@ var levelColors = levelPalette{
 	ink:        [3]float32{0.10, 0.08, 0.06},
 }
 
+// courseFrame drops a course that was authored at the origin heading north onto
+// its own patch of world. Level two sits east of the plaza and level three to
+// the south, so the six courses read as six separate places instead of one line
+// running north.
+type courseFrame struct {
+	yaw float32
+	at  [2]float32
+}
+
+// place builds the course into scratch builders, turns it and merges the result
+// into the scene's shared builders.
+func (f courseFrame) place(rock, stone, gold, glow *builder,
+	build func(*builder, *builder, *builder, *builder) []Platform) []Platform {
+	var r, s, g, l builder
+	platforms := build(&r, &s, &g, &l)
+	for _, b := range []*builder{&r, &s, &g, &l} {
+		b.place(f.yaw, f.at)
+	}
+	rock.appendFrom(&r)
+	stone.appendFrom(&s)
+	gold.appendFrom(&g)
+	glow.appendFrom(&l)
+
+	c, sn := float32(math.Cos(float64(f.yaw))), float32(math.Sin(float64(f.yaw)))
+	quarter := abs32(sn) > 0.5
+	for i := range platforms {
+		p := &platforms[i]
+		x, z := p.Center[0], p.Center[1]
+		p.Center = [2]float32{f.at[0] + c*x + sn*z, f.at[1] - sn*x + c*z}
+		if quarter {
+			p.Half[0], p.Half[1] = p.Half[1], p.Half[0]
+		}
+	}
+	return platforms
+}
+
+func abs32(x float32) float32 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
 func plazaLevel(cx, cz float32) ([]Part, []Platform, []Ring) {
 	stone := levelColors.stone
 	stoneLight := levelColors.stoneLight
@@ -137,8 +180,15 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform, []Ring) {
 		Level:  1,
 	})
 
-	platforms = append(platforms, trampolineLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
-	platforms = append(platforms, stepsLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
+	// Level two runs east of the plaza, level three south of it.
+	platforms = append(platforms, courseFrame{
+		yaw: -math.Pi / 2,
+		at:  [2]float32{TrampolineStartX, TrampolineStartZ},
+	}.place(&rock, &stoneTrim, &goldTrim, &glow, trampolineLevel)...)
+	platforms = append(platforms, courseFrame{
+		yaw: math.Pi,
+		at:  [2]float32{StepsStartX, StepsStartZ},
+	}.place(&rock, &stoneTrim, &goldTrim, &glow, stepsLevel)...)
 	platforms = append(platforms, longJumpLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 	platforms = append(platforms, glideLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 	var rings []Ring
