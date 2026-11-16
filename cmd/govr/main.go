@@ -596,12 +596,15 @@ func (a *app) spawnFlyers(mesh, count int, speed, flapRate float32) {
 	}
 }
 
-// hoverTarget picks the next spot for a flyer, keeping it over the lake shore.
+// hoverTarget picks the next spot for a flyer: a short arc along the shore band
+// from where it is now, so it keeps drifting over the reeds in one corner of the
+// lake rather than touring the whole bank.
 func (a *app) hoverTarget(an *animal) {
 	lx, lz := scene.LakeCentre()
 	inner, outer := scene.LakeShore()
+	curA := float32(math.Atan2(float64(an.pos[0]-lx), float64(an.pos[2]-lz)))
 	for tries := 0; tries < 12; tries++ {
-		ang := a.rng.Float32() * 2 * math.Pi
+		ang := curA + (a.rng.Float32()*2-1)*1.0
 		dist := shoreRadius(a.rng.Float32(), inner, outer)
 		x := lx + sinf(ang)*dist
 		z := lz + cosf(ang)*dist
@@ -616,34 +619,48 @@ func (a *app) hoverTarget(an *animal) {
 	an.timer = 2
 }
 
-// moveFlyer drifts a butterfly or dragonfly toward its target, flapping as it
-// goes. They ignore the ground: the height comes from the target and a floor
-// keeps them off the grass.
+// moveFlyer drifts a butterfly or dragonfly along the lake shore, flapping as it
+// goes. It steers in polar coordinates around the lake: a straight line between
+// two points on the bank cuts a chord across the open water.
 func (a *app) moveFlyer(an *animal, dt float32) {
 	an.phase += dt
 	an.flap = 0.15 + 0.55*absf(sinf(an.phase*an.flapRate))
 
-	dx := an.target[0] - an.pos[0]
-	dy := an.target[1] - an.pos[1]
-	dz := an.target[2] - an.pos[2]
-	d := float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
+	lx, lz := scene.LakeCentre()
+	cx, cz := an.pos[0]-lx, an.pos[2]-lz
+	curR := float32(math.Sqrt(float64(cx*cx + cz*cz)))
+	curA := float32(math.Atan2(float64(cx), float64(cz)))
+	tx, tz := an.target[0]-lx, an.target[2]-lz
+	tarR := float32(math.Sqrt(float64(tx*tx + tz*tz)))
+	tarA := float32(math.Atan2(float64(tx), float64(tz)))
+
 	an.timer -= dt
-	if d < 0.4 || an.timer <= 0 {
+	dA := wrapAngle(tarA - curA)
+	dR := tarR - curR
+	dy := an.target[1] - an.pos[1]
+	if (absf(dA) < 0.05 && absf(dR) < 0.3 && absf(dy) < 0.3) || an.timer <= 0 {
 		a.hoverTarget(an)
 		return
 	}
-	wantYaw := float32(math.Atan2(float64(-dx), float64(-dz)))
-	an.yaw = wrapAngle(an.yaw + wrapAngle(wantYaw-an.yaw)*minf(1, 5*dt))
+
 	step := an.speed * dt
-	if step > d {
-		step = d
+	// Both the arc and the radius move at most one step per frame, so the radius
+	// only ever travels between two shore values and never sweeps over water.
+	if curR > 0.5 {
+		dA = maxf(-step/curR, minf(step/curR, dA))
 	}
-	an.pos[0] += dx / d * step
-	an.pos[1] += dy / d * step
-	an.pos[2] += dz / d * step
-	if top, ok := scene.ValleyTop(an.pos[0], an.pos[2]); ok && an.pos[1] < top+0.4 {
-		an.pos[1] = top + 0.4
+	dR = maxf(-step, minf(step, dR))
+	curA += dA
+	curR += dR
+	an.pos[0] = lx + sinf(curA)*curR
+	an.pos[2] = lz + cosf(curA)*curR
+	an.pos[1] += maxf(-step, minf(step, dy))
+	if top, ok := scene.ValleyTop(an.pos[0], an.pos[2]); ok && an.pos[1] < top+0.35 {
+		an.pos[1] = top + 0.35
 	}
+
+	wantYaw := float32(math.Atan2(float64(-(an.target[0] - an.pos[0])), float64(-(an.target[2] - an.pos[2]))))
+	an.yaw = wrapAngle(an.yaw + wrapAngle(wantYaw-an.yaw)*minf(1, 5*dt))
 }
 
 // updateAnimals walks the herd: graze for a few seconds, amble to a nearby patch
@@ -1707,6 +1724,13 @@ func cosf(x float32) float32 { return float32(math.Cos(float64(x))) }
 
 func minf(a, b float32) float32 {
 	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxf(a, b float32) float32 {
+	if a > b {
 		return a
 	}
 	return b

@@ -227,6 +227,16 @@ func (b *builder) shift(dx, dy, dz float32) {
 	}
 }
 
+// scale grows or shrinks a builder about the origin, used to keep a mesh at the
+// size it reads best at from the player's usual distance.
+func (b *builder) scale(f float32) {
+	for i := range b.verts {
+		for k := 0; k < 3; k++ {
+			b.verts[i].Pos[k] *= f
+		}
+	}
+}
+
 // place turns a builder about the Y axis through the origin, then moves it to
 // at. Courses are authored at the origin heading north, so this is what puts
 // each one on its own side of the plaza.

@@ -81,8 +81,12 @@ func TestFlyersHaveWings(t *testing.T) {
 			return maxX - minX
 		}
 		span := extent(c.WingL) + extent(c.WingR)
-		if span < 0.4 {
-			t.Fatalf("%s: wingspan is only %.2f m", c.Name, span)
+		if span < 0.2 {
+			t.Fatalf("%s: wingspan is only %.2f m, too small to read", c.Name, span)
+		}
+		// Halved on request: they were drawn at life size and read as kites.
+		if span > 0.5 {
+			t.Fatalf("%s: wingspan is %.2f m, the insects were halved", c.Name, span)
 		}
 		// The wings must hinge on the body axis, so the pivot sits near x=0.
 		if c.WingPivot[0] < -0.05 || c.WingPivot[0] > 0.05 {

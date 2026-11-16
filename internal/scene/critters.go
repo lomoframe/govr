@@ -154,7 +154,12 @@ func RabbitMesh() Critter {
 	}
 }
 
-// ButterflyMesh builds a butterfly about 0.55 m across: a slim body, two
+// flyerScale shrinks the shore insects to half the size they are authored at:
+// at valley scale a life-size butterfly looked like a kite hanging over the
+// reeds.
+const flyerScale float32 = 0.5
+
+// ButterflyMesh builds a butterfly about 0.28 m across: a slim body, two
 // antennae and a pair of four-lobed wings that flap around the body axis.
 func ButterflyMesh() Critter {
 	var body, head, left, right builder
@@ -188,18 +193,23 @@ func ButterflyMesh() Critter {
 			[3]float32{side * 0.03, 0, 0.14}, wingTip)
 	}
 
+	body.scale(flyerScale)
+	head.scale(flyerScale)
+	left.scale(flyerScale)
+	right.scale(flyerScale)
+
 	return Critter{
 		Name:      "butterfly",
 		Body:      body.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		Head:      head.mesh([4]float32{1, 1, 1, 1}, 0, false),
-		Pivot:     [3]float32{0, 0.01, -0.15},
+		Pivot:     [3]float32{0, 0.01 * flyerScale, -0.15 * flyerScale},
 		WingL:     left.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		WingR:     right.mesh([4]float32{1, 1, 1, 1}, 0, false),
-		WingPivot: [3]float32{0, 0, 0.02},
+		WingPivot: [3]float32{0, 0, 0.02 * flyerScale},
 	}
 }
 
-// DragonflyMesh builds a dragonfly about 0.9 m long with two pairs of long
+// DragonflyMesh builds a dragonfly about 0.45 m long with two pairs of long
 // wings: the shape is thin and angular so it reads even at a distance.
 func DragonflyMesh() Critter {
 	var body, head, left, right builder
@@ -230,13 +240,18 @@ func DragonflyMesh() Critter {
 			[3]float32{side * 0.02, 0.01, 0.10}, shade(wing, 0.95))
 	}
 
+	body.scale(flyerScale)
+	head.scale(flyerScale)
+	left.scale(flyerScale)
+	right.scale(flyerScale)
+
 	return Critter{
 		Name:      "dragonfly",
 		Body:      body.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		Head:      head.mesh([4]float32{1, 1, 1, 1}, 0, false),
-		Pivot:     [3]float32{0, 0.01, -0.32},
+		Pivot:     [3]float32{0, 0.01 * flyerScale, -0.32 * flyerScale},
 		WingL:     left.mesh([4]float32{1, 1, 1, 1}, 0, false),
 		WingR:     right.mesh([4]float32{1, 1, 1, 1}, 0, false),
-		WingPivot: [3]float32{0, 0.01, -0.06},
+		WingPivot: [3]float32{0, 0.01 * flyerScale, -0.06 * flyerScale},
 	}
 }

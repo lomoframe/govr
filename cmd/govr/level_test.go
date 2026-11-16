@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"math/rand"
 	"testing"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -1249,6 +1250,35 @@ func TestTrampolineCourseCarriesThePlayerToTheGoal(t *testing.T) {
 		if !landed {
 			t.Fatalf("hop %d -> %d: never reached (%.2f, %.2f) top %.2f (rig at (%.2f, %.2f) y=%.2f)",
 				i-1, i, to.Center[0], to.Center[1], to.Top, a.rigPos[0], a.rigPos[2], a.rigY)
+		}
+	}
+}
+
+// TestFlyersStayOffTheWater flies the shore insects for a minute of game time
+// and checks none of them ends up over the lake. They used to steer straight at
+// the next point on the bank, and a chord between two bank points crosses the
+// open water.
+func TestFlyersStayOffTheWater(t *testing.T) {
+	a := testApp()
+	a.rng = rand.New(rand.NewSource(11))
+	a.spawnFlyers(0, 2, 0.8, 9)
+	a.spawnFlyers(1, 2, 2.0, 20)
+	if len(a.animals) != 4 {
+		t.Fatalf("spawned %d flyers, want 4", len(a.animals))
+	}
+
+	lx, lz := scene.LakeCentre()
+	waterline, _ := scene.LakeShore()
+	const dt = 1.0 / 60
+	for i := range a.animals {
+		an := &a.animals[i]
+		for step := 0; step < 60*60; step++ {
+			a.moveFlyer(an, dt)
+			d := math.Hypot(float64(an.pos[0]-lx), float64(an.pos[2]-lz))
+			if d < float64(waterline) {
+				t.Fatalf("flyer is %.1f m from the lake centre at step %d: that is over the water (shore starts at %.1f)",
+					d, step, waterline)
+			}
 		}
 	}
 }
