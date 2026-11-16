@@ -252,6 +252,52 @@ func TestDashAlsoReturnsFromTheValley(t *testing.T) {
 	}
 }
 
+// TestNoAirWallUnderThePlaza walks across the grass directly below the plaza.
+// The stonework collision is an XZ circle, so without a height test it used to
+// act as an invisible fence 40 m below the wall it belongs to.
+func TestNoAirWallUnderThePlaza(t *testing.T) {
+	a := testApp()
+	top, ok := scene.ValleyTop(8, -8)
+	if !ok {
+		t.Fatal("no ground under the plaza")
+	}
+	a.rigPos = mgl32.Vec3{8, top, -8}
+	a.rigY = top
+	a.grounded = true
+
+	step := mgl32.Vec3{walkSpeed * 0.02, 0, 0}
+	for i := 0; i < 100; i++ { // two seconds, about 6.6 m
+		a.moveRig(step)
+		a.updatePhysics(0.02)
+	}
+	if a.rigPos[0] < 13 {
+		t.Fatalf("stopped at x=%.2f under the plaza: the wall circle leaked down", a.rigPos[0])
+	}
+}
+
+// TestNoAirWallUnderAFloatingSlab does the same under the level-one bridge: a
+// slab two metres above the plaza used to block movement on the grass far below.
+func TestNoAirWallUnderAFloatingSlab(t *testing.T) {
+	midZ := float32((scene.BridgeStartZ + scene.BridgeEndZ) / 2)
+	a := testApp()
+	top, ok := scene.ValleyTop(0, midZ)
+	if !ok {
+		t.Fatal("no ground under the bridge")
+	}
+	a.rigPos = mgl32.Vec3{0, top, midZ}
+	a.rigY = top
+	a.grounded = true
+
+	step := mgl32.Vec3{walkSpeed * 0.02, 0, 0}
+	for i := 0; i < 100; i++ {
+		a.moveRig(step)
+		a.updatePhysics(0.02)
+	}
+	if a.rigPos[0] < 5 {
+		t.Fatalf("stopped at x=%.2f under the bridge: the slab's side reached the grass", a.rigPos[0])
+	}
+}
+
 // TestCoursesAreSpreadApart keeps one course's goal well clear of the next
 // course's start. They used to sit 8–11 m apart along the north line, close
 // enough that players kept trying to jump across a gap that cannot be cleared.

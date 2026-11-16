@@ -827,6 +827,15 @@ func (a *app) updateFromController(dt float32) {
 	a.glideHeld = glideHeld
 }
 
+// plazaWallHeight is how tall the plaza stonework is: the collision circle only
+// applies to a player standing inside that band.
+const plazaWallHeight = 8.0
+
+// bodyHeight is how far above the feet a surface still reads as a wall rather
+// than a ceiling. Course slabs are about a metre thick, so anything higher than
+// this is floating overhead and must not block movement below it.
+const bodyHeight = 2.2
+
 // plazaGates are the outward normals of the four gate openings. The wall is a
 // 16-gon with a gate every fourth segment, so they sit on the cardinal axes.
 var plazaGates = [4][2]float32{{0, 1}, {1, 0}, {0, -1}, {-1, 0}}
@@ -875,25 +884,33 @@ func (a *app) moveRig(move mgl32.Vec3) {
 	// nothing invisible stops them: walk into a doorway and you go through, walk
 	// into the stonework and you are held at the wall. The tolerance stops
 	// floating point rounding from reporting "already outside" after a clamp.
-	if gx, gz, inGate := inPlazaGate(nx, nz); inGate {
-		// Only the door frame constrains the player here.
-		nx, nz = gx, gz
-	} else {
-		inside := plazaDistance(a.rigPos[0], a.rigPos[2]) <= plazaRadius+0.3
-		if inside != (plazaDistance(nx, nz) <= plazaRadius) {
-			d := mgl32.Vec3{nx - plazaCentre[0], 0, nz - plazaCentre[2]}
-			if l := d.Len(); l > 0.0001 {
-				s := plazaRadius / l
-				nx = plazaCentre[0] + d[0]*s
-				nz = plazaCentre[2] + d[2]*s
+	//
+	// It only exists at plaza height: the stonework stands on the plaza floor, so
+	// someone walking the valley floor 40 m below must not meet the same circle
+	// as an invisible fence.
+	if atWallHeight := a.rigY > -1.5 && a.rigY < plazaWallHeight; atWallHeight {
+		if gx, gz, inGate := inPlazaGate(nx, nz); inGate {
+			// Only the door frame constrains the player here.
+			nx, nz = gx, gz
+		} else {
+			inside := plazaDistance(a.rigPos[0], a.rigPos[2]) <= plazaRadius+0.3
+			if inside != (plazaDistance(nx, nz) <= plazaRadius) {
+				d := mgl32.Vec3{nx - plazaCentre[0], 0, nz - plazaCentre[2]}
+				if l := d.Len(); l > 0.0001 {
+					s := plazaRadius / l
+					nx = plazaCentre[0] + d[0]*s
+					nz = plazaCentre[2] + d[2]*s
+				}
 			}
 		}
 	}
 
 	// A platform side higher than a step blocks the move instead of letting
-	// the player walk into the void underneath it.
+	// the player walk into the void underneath it. Only the part within a body
+	// height of the feet counts as a wall: a course floating 40 m overhead must
+	// not cast an invisible one down onto the grass.
 	for _, p := range a.platforms {
-		if p.Top <= a.rigY+stepUp {
+		if p.Top <= a.rigY+stepUp || p.Top-a.rigY > bodyHeight {
 			continue
 		}
 		if absf(nx-p.Center[0]) <= p.Half[0]+0.1 && absf(nz-p.Center[1]) <= p.Half[1]+0.1 {
