@@ -17,6 +17,7 @@ const stepsHalf float32 = 1.2
 
 func stepsLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	c := levelColors
+	startX := float32(StepsStartX)
 	startZ := float32(StepsStartZ)
 	startTop := float32(StepsStartTop)
 
@@ -45,6 +46,9 @@ func stepsLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 		Half:   [2]float32{2.0, 2.0},
 		Top:    startTop,
 	})
+
+	// A small board beside the pad explains the move this course introduces.
+	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"二段跳", "空中再按 A"})
 
 	// --- stone steps --------------------------------------------------------
 	// Centres are 4.6-5.2 m apart with 1.0 m rises: a single hop covers at

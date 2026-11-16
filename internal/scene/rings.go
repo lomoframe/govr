@@ -74,12 +74,18 @@ func ringLevel(rock, stoneTrim, goldTrim, glow *builder, rings *[]Ring) []Platfo
 		}
 	}
 
+	// A small board beside the pad explains the move this course introduces.
+	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"加速环", "按住 B 穿过"})
+
 	// --- goal ---------------------------------------------------------------
 	const goalX = float32(-40.0)
 	const goalZ = float32(-138.0)
 	const goalTop = float32(6.0)
 	const goalRadius float32 = 3.5
 	addGoalIsland(rock, stoneTrim, goldTrim, glow, goalX, goalTop, goalZ, goalRadius)
+	// The finish board greets the player on the last goal.
+	addSign(rock, glow, goalX, goalTop, goalZ-2.4, 0, []string{"全部通关", "恭喜！"})
+
 	platforms = append(platforms, Platform{
 		Center: [2]float32{goalX, goalZ},
 		Half:   [2]float32{goalRadius - 0.25, goalRadius - 0.25},

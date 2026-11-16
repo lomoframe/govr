@@ -26,11 +26,12 @@ Go 写的 SteamVR 小游戏：广场出发，穿过六段各有机制的空中�
   - Arch: `openvr` 包，头文件在 `/usr/include/openvr/`
 - `libGLEW`、`libGL`、`libglfw`（Go 绑定自带 GLFW 源码，仍需 X11 开发库）
 - `libopenal` + `AL/al.h`（音效；打不开设备时自动静音运行）
+- `libfreetype` + 一款中文字体（提示牌文字；默认用 `SourceHanSansCN-Regular.otf`，找不到时退回 `NotoSansCJK-Regular.ttc`）
 - 运行期：SteamVR（Linux 下为 XWayland 上的 X11 程序）
 
 ```bash
 # Debian/Ubuntu 参考
-sudo apt install libglew-dev libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libopenal-dev
+sudo apt install libglew-dev libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libopenal-dev libfreetype-dev fonts-noto-cjk
 ```
 
 ## 构建与运行
@@ -62,7 +63,7 @@ make shot               # 渲染 40 帧并写出 docs/overview.png
 
 ## 技能解锁顺序
 
-技能随关卡逐步解锁，前面关卡用不了还没学到的动作：
+技能随关卡逐步解锁，前面关卡用不了还没学到的动作。每关起点旁都插着一块 Minecraft 风格的小牌子（木桩 + 木板），牌面文字在启动时用 FreeType 从系统思源黑体渲染成位图，再转成面片贴上去，所以中文不需要额外贴图资源；第 1 关讲跳跃、第 3 关讲二段跳、第 4 关讲前冲、第 5 关讲滑翔、第 6 关讲加速环，第六关终点金盘上插着「全部通关」牌。
 
 | 关卡 | 新增技能 | 说明 |
 | --- | --- | --- |

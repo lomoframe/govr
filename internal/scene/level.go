@@ -28,6 +28,7 @@ const (
 // trampolines all read as parts of the same world.
 type levelPalette struct {
 	stone, stoneLight, stoneDark, gold, iron, flame, pad [3]float32
+	wood, woodDark, ink                                  [3]float32
 }
 
 var levelColors = levelPalette{
@@ -38,6 +39,9 @@ var levelColors = levelPalette{
 	iron:       [3]float32{0.14, 0.14, 0.16},
 	flame:      [3]float32{1.0, 0.72, 0.28},
 	pad:        [3]float32{0.20, 0.78, 0.74},
+	wood:       [3]float32{0.56, 0.40, 0.24},
+	woodDark:   [3]float32{0.38, 0.26, 0.15},
+	ink:        [3]float32{0.10, 0.08, 0.06},
 }
 
 func plazaLevel(cx, cz float32) ([]Part, []Platform, []Ring) {
@@ -117,6 +121,10 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform, []Ring) {
 			Top:    s.top,
 		})
 	}
+
+	// A small board just inside the north gate, on the player's right.
+	addSign(&rock, &glow, 1.9, 0, -20.6,
+		signYawTo(1.9, -20.6, 0.4, -15.0), []string{"跳跃", "按 A 起跳"})
 
 	// --- goal platform ------------------------------------------------------
 	goalZ := float32(GoalZ)
