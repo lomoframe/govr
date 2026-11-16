@@ -558,16 +558,23 @@ func (a *app) spawnAnimals() {
 		log.Printf("dragonfly mesh: %v", err)
 		return
 	}
-	a.spawnFlyers(butterfly, 12, 0.9, 9.0)
-	a.spawnFlyers(dragonfly, 8, 2.4, 20.0)
+	a.spawnFlyers(butterfly, 2, 0.8, 9.0)
+	a.spawnFlyers(dragonfly, 2, 2.0, 20.0)
+}
+
+// shoreRadius maps t in [0,1) onto the outer part of the shore band, so the
+// insects stay over the grass and reeds rather than the open water.
+func shoreRadius(t, inner, outer float32) float32 {
+	return inner + (outer-inner)*(0.35+0.65*t)
 }
 
 // spawnFlyers scatters hovering critters around the lake shore.
 func (a *app) spawnFlyers(mesh, count int, speed, flapRate float32) {
 	lx, lz := scene.LakeCentre()
-	for placed, tries := 0, 0; placed < count && tries < count*40; tries++ {
+	inner, outer := scene.LakeShore()
+	for placed, tries := 0, 0; placed < count && tries < count*60; tries++ {
 		ang := a.rng.Float32() * 2 * math.Pi
-		dist := 6 + a.rng.Float32()*36
+		dist := shoreRadius(a.rng.Float32(), inner, outer)
 		x := lx + sinf(ang)*dist
 		z := lz + cosf(ang)*dist
 		top, ok := scene.ValleyTop(x, z)
@@ -576,7 +583,7 @@ func (a *app) spawnFlyers(mesh, count int, speed, flapRate float32) {
 		}
 		an := animal{
 			mesh:     mesh,
-			pos:      mgl32.Vec3{x, top + 0.6 + a.rng.Float32()*1.8, z},
+			pos:      mgl32.Vec3{x, top + 0.45 + a.rng.Float32()*1.1, z},
 			yaw:      a.rng.Float32() * 2 * math.Pi,
 			speed:    speed,
 			fly:      true,
@@ -592,16 +599,17 @@ func (a *app) spawnFlyers(mesh, count int, speed, flapRate float32) {
 // hoverTarget picks the next spot for a flyer, keeping it over the lake shore.
 func (a *app) hoverTarget(an *animal) {
 	lx, lz := scene.LakeCentre()
+	inner, outer := scene.LakeShore()
 	for tries := 0; tries < 12; tries++ {
 		ang := a.rng.Float32() * 2 * math.Pi
-		dist := 4 + a.rng.Float32()*40
+		dist := shoreRadius(a.rng.Float32(), inner, outer)
 		x := lx + sinf(ang)*dist
 		z := lz + cosf(ang)*dist
 		top, ok := scene.ValleyTop(x, z)
 		if !ok {
 			continue
 		}
-		an.target = mgl32.Vec3{x, top + 0.5 + a.rng.Float32()*2.0, z}
+		an.target = mgl32.Vec3{x, top + 0.45 + a.rng.Float32()*1.3, z}
 		an.timer = 2 + a.rng.Float32()*4
 		return
 	}

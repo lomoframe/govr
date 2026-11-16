@@ -169,6 +169,13 @@ func addRock(b *builder, x, z float32, seed int) {
 	b.sphere(x, base+r*0.35, z, r, 3, 5, false, func(t float32) [3]float32 { return shade(gray, 0.9+0.2*t) })
 }
 
+// LakeShore reports the ring where the grass and reeds meet the water: inner is
+// just past the waterline, outer is where the basin flattens out. Shore life
+// uses it so nothing hovers over the open water.
+func LakeShore() (inner, outer float32) {
+	return lakeWaterR() + 0.5, lakeDipR
+}
+
 // LakeCentre is the middle of the valley lake, used to place shore life.
 func LakeCentre() (float32, float32) { return lakeCX, lakeCZ }
 
