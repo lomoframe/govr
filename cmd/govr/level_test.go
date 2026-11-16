@@ -163,10 +163,12 @@ func TestGateOpensToBridge(t *testing.T) {
 	}
 }
 
-// TestLandingSurfaces checks that the teleport marker can land on the plaza,
-// the bridge and an elevated slab, and refuses the void.
+// TestLandingSurfaces checks that the teleport marker can land on the plaza, the
+// bridge, an elevated slab and the valley grass, and refuses the empty space
+// past the landscape edge.
 func TestLandingSurfaces(t *testing.T) {
 	a := testApp()
+	grass, _ := scene.ValleyTop(10, -45)
 	cases := []struct {
 		name string
 		x, z float32
@@ -176,7 +178,8 @@ func TestLandingSurfaces(t *testing.T) {
 		{"plaza", 0, 0, 0, true},
 		{"bridge", 0, float32((scene.BridgeStartZ + scene.BridgeEndZ) / 2), 0, true},
 		{"goal", scene.GoalX, scene.GoalZ, scene.GoalTop, true},
-		{"void", 10, -45, 0, false},
+		{"valley", 10, -45, grass, true},
+		{"off the landscape", 600, 0, 0, false},
 	}
 	for _, c := range cases {
 		got, ok := a.groundAt(c.x, c.z, math.MaxFloat32)
@@ -189,31 +192,104 @@ func TestLandingSurfaces(t *testing.T) {
 	}
 }
 
-// TestFallRespawnsOnBridge walks into the void and checks the respawn.
-func TestFallRespawnsOnBridge(t *testing.T) {
+// TestFallLandsOnTheValleyThenRespawns drops the rig off the bridge and checks
+// the rule for the now-walkable landscape: it lands on the grass, is left there
+// for about three seconds, and only then goes back to the course start.
+func TestFallLandsOnTheValleyThenRespawns(t *testing.T) {
 	a := testApp()
 	a.rigPos = mgl32.Vec3{0, 0, -40}
 	a.grounded = false
 
-	for i := 0; i < 600; i++ {
-		a.updatePhysics(1.0 / 120)
+	const dt = 1.0 / 120
+	for i := 0; i < 120*8 && !a.grounded; i++ {
+		a.updatePhysics(dt)
+	}
+	if !a.grounded {
+		t.Fatalf("never landed: y=%.2f", a.rigY)
+	}
+	top, ok := scene.ValleyTop(a.rigPos[0], a.rigPos[2])
+	if !ok || absf(a.rigY-top) > 0.3 {
+		t.Fatalf("landed at y=%.2f, want the valley floor %.2f", a.rigY, top)
+	}
+	if a.rigPos[2] == scene.RespawnZ {
+		t.Fatal("respawned instantly; the player should get a moment on the ground")
+	}
+
+	// Two and a half seconds later the player must still be standing there.
+	for i := 0; i < int(2.5*120); i++ {
+		a.updatePhysics(dt)
+	}
+	if a.rigPos[2] == scene.RespawnZ {
+		t.Fatalf("respawned after %.1fs, want %.1fs", 2.5, float64(groundGrace))
+	}
+
+	// Another second is enough to trigger the reset.
+	for i := 0; i < 120; i++ {
+		a.updatePhysics(dt)
 	}
 	if !a.grounded || a.rigY != 0 {
-		t.Fatalf("after falling: grounded=%v y=%.2f", a.grounded, a.rigY)
+		t.Fatalf("after the grace period: grounded=%v y=%.2f", a.grounded, a.rigY)
 	}
 	if a.rigPos[2] != scene.RespawnZ {
 		t.Fatalf("respawn z=%.2f, want %.2f", a.rigPos[2], scene.RespawnZ)
 	}
 }
 
-// TestPlazaWallClamp keeps the player inside the walls away from the gate.
+// TestHoppingOnTheGrassDoesNotStallTheReset makes sure the three-second clock
+// keeps running through small hops, so bouncing on the spot cannot postpone the
+// trip back to the course.
+func TestHoppingOnTheGrassDoesNotStallTheReset(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{20, 0, -60}
+	a.grounded = false
+
+	const dt = 1.0 / 120
+	for i := 0; i < 120*8 && !a.grounded; i++ {
+		a.updatePhysics(dt)
+	}
+	if !a.grounded {
+		t.Fatalf("never landed: y=%.2f", a.rigY)
+	}
+
+	for i := 0; i < 120*5; i++ {
+		if a.grounded {
+			a.vy = jumpSpeed
+			a.grounded = false
+		}
+		a.updatePhysics(dt)
+		if a.rigPos[2] == scene.RespawnZ && a.rigY == 0 {
+			return
+		}
+	}
+	t.Fatal("hopping on the grass stalled the reset")
+}
+
+// TestPlazaWallClamp keeps the player inside the stonework between the gates.
 func TestPlazaWallClamp(t *testing.T) {
 	a := testApp()
+	// 45° runs into a wall segment: the four gates sit on the cardinal axes.
+	step := float32(walkSpeed * 0.02 / math.Sqrt2)
 	for i := 0; i < 1000; i++ {
-		a.moveRig(mgl32.Vec3{walkSpeed * 0.02, 0, 0})
+		a.moveRig(mgl32.Vec3{step, 0, step})
 	}
 	if d := plazaDistance(a.rigPos[0], a.rigPos[2]); d > plazaRadius+0.01 {
 		t.Fatalf("walked to radius %.2f, want <= %.2f", d, plazaRadius)
+	}
+}
+
+// TestEveryGateIsPassable walks out of each gate in turn. Three of them used to
+// be sealed by an invisible boundary even though the doorway was wide open.
+func TestEveryGateIsPassable(t *testing.T) {
+	for _, dir := range [][2]float32{{0, 1}, {1, 0}, {0, -1}, {-1, 0}} {
+		a := testApp()
+		a.rigPos = mgl32.Vec3{plazaCentre[0], 0, plazaCentre[2]}
+		step := mgl32.Vec3{dir[0] * walkSpeed * 0.02, 0, dir[1] * walkSpeed * 0.02}
+		for i := 0; i < 1000; i++ {
+			a.moveRig(step)
+		}
+		if d := plazaDistance(a.rigPos[0], a.rigPos[2]); d < plazaWallRadius+1 {
+			t.Fatalf("gate %v blocked at radius %.2f", dir, d)
+		}
 	}
 }
 

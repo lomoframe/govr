@@ -17,6 +17,7 @@ import (
 type Renderer struct {
 	staticProg gl.Program
 	unlitProg  gl.Program
+	panoProg   gl.Program
 	floorProg  gl.Program
 
 	staticLoc struct {
@@ -27,11 +28,17 @@ type Renderer struct {
 	unlitLoc struct {
 		model, viewProj int32
 	}
+	panoLoc struct {
+		model, viewProj, pano int32
+	}
 	floorLoc struct {
 		viewProj, camPos, bg int32
 	}
 
 	parts    []staticPart
+	pano     staticPart
+	panoTex  uint32
+	hasPano  bool
 	hasScene bool
 
 	sunDir, sunColor, ambient, fogColor mgl32.Vec3
@@ -49,6 +56,9 @@ type staticPart struct {
 	tint          [4]float32
 	emissive      float32
 	unlit         bool
+	fogNear       float32
+	fogFar        float32
+	panorama      bool
 }
 
 // New uploads the scene and compiles the shaders. A current GL context is
@@ -70,6 +80,9 @@ func New(sc *scene.Scene) (*Renderer, error) {
 	if r.unlitProg, err = gl.NewProgram(unlitVertexShader, unlitFragmentShader); err != nil {
 		return nil, fmt.Errorf("sky shader: %w", err)
 	}
+	if r.panoProg, err = gl.NewProgram(panoVertexShader, panoFragmentShader); err != nil {
+		return nil, fmt.Errorf("panorama shader: %w", err)
+	}
 	if r.floorProg, err = gl.NewProgram(floorVertexShader, floorFragmentShader); err != nil {
 		return nil, fmt.Errorf("floor shader: %w", err)
 	}
@@ -89,6 +102,10 @@ func New(sc *scene.Scene) (*Renderer, error) {
 	r.unlitLoc.model = r.unlitProg.Loc("uModel")
 	r.unlitLoc.viewProj = r.unlitProg.Loc("uViewProj")
 
+	r.panoLoc.model = r.panoProg.Loc("uModel")
+	r.panoLoc.viewProj = r.panoProg.Loc("uViewProj")
+	r.panoLoc.pano = r.panoProg.Loc("uPano")
+
 	r.floorLoc.viewProj = r.floorProg.Loc("uViewProj")
 	r.floorLoc.camPos = r.floorProg.Loc("uCamPos")
 	r.floorLoc.bg = r.floorProg.Loc("uBg")
@@ -106,7 +123,18 @@ func New(sc *scene.Scene) (*Renderer, error) {
 			if err != nil {
 				return nil, fmt.Errorf("scene part: %w", err)
 			}
+			if part.Panorama {
+				r.pano = gpu
+			}
 			r.parts = append(r.parts, gpu)
+		}
+		if sc.Panorama != nil {
+			tex, err := uploadPanorama(sc.Panorama)
+			if err != nil {
+				return nil, fmt.Errorf("panorama texture: %w", err)
+			}
+			r.panoTex = tex
+			r.hasPano = true
 		}
 	}
 
@@ -131,6 +159,23 @@ func New(sc *scene.Scene) (*Renderer, error) {
 	return r, nil
 }
 
+func uploadPanorama(p *scene.Panorama) (uint32, error) {
+	if p.W <= 0 || p.H <= 0 || len(p.Pixels) < p.W*p.H*4 {
+		return 0, fmt.Errorf("bad panorama %dx%d with %d bytes", p.W, p.H, len(p.Pixels))
+	}
+	tex := gl.GenTexture()
+	gl.BindTexture(gl.Texture2D, tex)
+	gl.TexImage2D(gl.Texture2D, int32(gl.RGBA8), int32(p.W), int32(p.H),
+		gl.RGBA, gl.UnsignedByte, unsafe.Pointer(&p.Pixels[0]))
+	gl.TexParamI(gl.Texture2D, gl.TextureMinFilter, int32(gl.Linear))
+	gl.TexParamI(gl.Texture2D, gl.TextureMagFilter, int32(gl.Linear))
+	// Wrap horizontally so the horizon is seamless, clamp vertically at the poles.
+	gl.TexParamI(gl.Texture2D, gl.TextureWrapS, int32(gl.Repeat))
+	gl.TexParamI(gl.Texture2D, gl.TextureWrapT, int32(gl.ClampToEdge))
+	gl.BindTexture(gl.Texture2D, 0)
+	return tex, nil
+}
+
 func uploadStatic(part scene.Part) (staticPart, error) {
 	if len(part.Vertices) == 0 || len(part.Indices) == 0 {
 		return staticPart{}, fmt.Errorf("empty part")
@@ -143,6 +188,9 @@ func uploadStatic(part scene.Part) (staticPart, error) {
 		tint:     part.Tint,
 		emissive: part.Emissive,
 		unlit:    part.Unlit,
+		fogNear:  part.FogNear,
+		fogFar:   part.FogFar,
+		panorama: part.Panorama,
 	}
 
 	gl.BindVAO(gpu.vao)
@@ -305,6 +353,7 @@ func (r *Renderer) Draw(view, proj mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32)
 	gl.FrontFace(gl.CCW)
 
 	if r.hasScene {
+		r.drawPanorama(viewProj)
 		r.drawSky(viewProj)
 		r.drawScene(viewProj, camPos)
 	} else {
@@ -318,6 +367,27 @@ func (r *Renderer) Draw(view, proj mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32)
 
 }
 
+// drawPanorama paints the horizon shell. It is the backdrop for everything, so
+// it goes first, writes no depth and is unaffected by fog.
+func (r *Renderer) drawPanorama(viewProj mgl32.Mat4) {
+	if !r.hasPano {
+		return
+	}
+	gl.Disable(gl.CullFace)
+	gl.DepthMask(false)
+	gl.UseProgram(uint32(r.panoProg))
+	r.panoProg.Mat4(r.panoLoc.viewProj, viewProj)
+	r.panoProg.Mat4(r.panoLoc.model, mgl32.Ident4())
+	gl.ActiveTexture(gl.Texture0)
+	gl.BindTexture(gl.Texture2D, r.panoTex)
+	r.panoProg.Int(r.panoLoc.pano, 0)
+	gl.BindVAO(r.pano.vao)
+	gl.DrawElements(gl.Triangles, r.pano.count, gl.UnsignedInt)
+	gl.BindTexture(gl.Texture2D, 0)
+	gl.DepthMask(true)
+	gl.Enable(gl.CullFace)
+}
+
 func (r *Renderer) drawSky(viewProj mgl32.Mat4) {
 	gl.Disable(gl.CullFace)
 	gl.DepthMask(false)
@@ -325,7 +395,7 @@ func (r *Renderer) drawSky(viewProj mgl32.Mat4) {
 	r.unlitProg.Mat4(r.unlitLoc.viewProj, viewProj)
 	r.unlitProg.Mat4(r.unlitLoc.model, mgl32.Ident4())
 	for _, p := range r.parts {
-		if !p.unlit {
+		if !p.unlit || p.panorama {
 			continue
 		}
 		gl.BindVAO(p.vao)
@@ -354,7 +424,16 @@ func (r *Renderer) drawScene(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 		gl.BindVAO(p.vao)
 		r.staticProg.Vec4(r.staticLoc.tint, p.tint[0], p.tint[1], p.tint[2], p.tint[3])
 		r.staticProg.Float(r.staticLoc.emissive, p.emissive)
+		override := p.fogFar > 0
+		if override {
+			r.staticProg.Float(r.staticLoc.fogNear, p.fogNear)
+			r.staticProg.Float(r.staticLoc.fogFar, p.fogFar)
+		}
 		gl.DrawElements(gl.Triangles, p.count, gl.UnsignedInt)
+		if override {
+			r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
+			r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+		}
 	}
 	gl.BindVAO(0)
 }
@@ -438,6 +517,33 @@ out vec4 fragColor;
 
 void main() {
     fragColor = vec4(vColor, 1.0);
+}
+`
+
+const panoVertexShader = `#version 410 core
+layout(location = 0) in vec3 aPos;
+layout(location = 2) in vec2 aUV;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+
+out vec2 vUV;
+
+void main() {
+    vUV = aUV;
+    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
+}
+`
+
+const panoFragmentShader = `#version 410 core
+in vec2 vUV;
+
+uniform sampler2D uPano;
+
+out vec4 fragColor;
+
+void main() {
+    fragColor = vec4(texture(uPano, vUV).rgb, 1.0);
 }
 `
 

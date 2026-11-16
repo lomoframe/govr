@@ -19,18 +19,16 @@ func Plaza() *Scene {
 	iron := [3]float32{0.14, 0.14, 0.16}
 	water := [3]float32{0.22, 0.46, 0.55}
 	horizon := [3]float32{0.86, 0.90, 0.94}
-	zenith := [3]float32{0.24, 0.44, 0.74}
 
 	var sky, ground, walls, gates, towers, banners, fountain, lamps builder
+	var valley, foliage, clouds builder
 
-	// --- sky dome -----------------------------------------------------------
-	// The dome has to enclose every course: the boost-ring run ends at z=-138
-	// and the plaza sits at the origin, so 180 m keeps the horizon behind all
-	// of it instead of letting the player see past the dome.
-	const skyRadius float32 = 180
-	sky.sphere(center[0], center[1], center[2], skyRadius, 14, 24, true, func(t float32) [3]float32 {
-		return lerp3(horizon, zenith, float32(math.Pow(float64(t), 0.45)))
-	})
+	// --- sky shell ----------------------------------------------------------
+	// The horizon is a painted panorama (see panorama.go) wrapped on an inward
+	// shell. The shell has to enclose every course — the boost-ring run ends at
+	// z=-138 — and the doubled valley floor, so it sits well outside both.
+	const skyRadius float32 = 600
+	addPanoramaDome(&sky, center[0], center[1], center[2], skyRadius)
 
 	// --- floor --------------------------------------------------------------
 	ground.disc(center[0], -0.04, center[2], radius+0.3, 48, shade(stone, 0.55))
@@ -79,13 +77,9 @@ func Plaza() *Scene {
 			lintel := [3]float32{pos[0], 5.1, pos[2]}
 			gates.box(lintel, [3]float32{chord, 2.6, 1.35}, a, shade(stone, 0.97))
 			gates.box([3]float32{pos[0], 6.55, pos[2]}, [3]float32{chord + 0.5, 0.3, 1.6}, a, gold)
-			// The north gate (i == 8) is the way to the sky-bridge level; the
-			// other three keep a wall beyond them so they do not read as flat
-			// holes into the sky.
-			if i != 8 {
-				beyond := add(pos, [3]float32{dir[0] * 5, 0, dir[2] * 5})
-				gates.box([3]float32{beyond[0], 3.4, beyond[2]}, [3]float32{9, 6.6, 0.7}, a, shade(stoneDark, 0.9))
-			}
+			// The north gate (i == 8) leads to the sky-bridge course; the other
+			// three open onto the valley, so they stay clear — a backdrop slab
+			// would block the landscape now that all four doors are walkable.
 			continue
 		}
 
@@ -148,11 +142,33 @@ func Plaza() *Scene {
 
 	levelParts, platforms, rings := plazaLevel(center[0], center[2])
 
+	// --- valley backdrop ----------------------------------------------------
+	// Everything below floats: the plaza and the courses hang in the sky and the
+	// landscape is scenery, never a collidable surface.
+	addValleyFloor(&valley)
+	addValleyPath(&valley)
+	scatter(&foliage, 350, 101, addTree)
+	scatter(&foliage, 220, 211, addBush)
+	scatter(&foliage, 120, 307, addRock)
+	addClouds(&clouds)
+	// The floor and its props are 40 m below the plaza and up to 350 m out, so
+	// they get their own fog range; the course fog would bleach them to the
+	// horizon colour.
+	valleyPart := valley.mesh([4]float32{1, 1, 1, 1}, 0, false)
+	valleyPart.FogNear, valleyPart.FogFar = 120, 380
+	foliagePart := foliage.mesh([4]float32{1, 1, 1, 1}, 0, false)
+	foliagePart.FogNear, foliagePart.FogFar = 120, 380
+	skyPart := sky.mesh([4]float32{1, 1, 1, 1}, 0, true)
+	skyPart.Panorama = true
+
 	return &Scene{
 		Name:  "plaza",
 		Rings: rings,
 		Parts: append([]Part{
-			sky.mesh([4]float32{1, 1, 1, 1}, 0, true),
+			skyPart,
+			valleyPart,
+			foliagePart,
+			clouds.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			ground.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			walls.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			gates.mesh([4]float32{1, 1, 1, 1}, 0, false),
@@ -162,6 +178,7 @@ func Plaza() *Scene {
 			lamps.mesh([4]float32{1, 1, 1, 1}, 0.85, false),
 		}, levelParts...),
 		Platforms: platforms,
+		Panorama:  valleyPanorama(),
 		SunDir:    [3]float32{0.35, 0.70, 0.60},
 		SunColor:  [3]float32{1.00, 0.95, 0.84},
 		Ambient:   [3]float32{0.34, 0.37, 0.44},

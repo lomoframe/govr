@@ -21,6 +21,21 @@ type Part struct {
 	Emissive float32
 	// Unlit parts skip lighting entirely (sky dome).
 	Unlit bool
+	// FogNear / FogFar override the scene fog for this part when both are above
+	// zero. The valley floor sits 40 m below the plaza, so the course fog (45 to
+	// 125 m) would wash all of it out.
+	FogNear, FogFar float32
+	// Panorama marks the sky shell that samples Scene.Panorama instead of using
+	// its vertex colours.
+	Panorama bool
+}
+
+// Panorama is an equirectangular backdrop: Pixels is W*H RGBA bytes with row 0
+// at the zenith. The valley skyline (hazy ridges over water) is painted into it
+// at startup, so the horizon needs no geometry and no art assets.
+type Panorama struct {
+	W, H   int
+	Pixels []uint8
 }
 
 // Ring is a boost hoop: the player flies through its plane inside Radius and
@@ -52,8 +67,11 @@ type Scene struct {
 	Platforms []Platform
 	// Rings are boost hoops the player flies through; they are triggers, not
 	// collidable geometry.
-	Rings    []Ring
-	Name     string
+	Rings []Ring
+	Name  string
+	// Panorama is drawn on the sky shell when set; nil keeps the vertex-colour
+	// gradient dome.
+	Panorama *Panorama
 	SunDir   [3]float32
 	SunColor [3]float32
 	Ambient  [3]float32

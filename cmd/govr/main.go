@@ -47,21 +47,24 @@ type app struct {
 	dt       float32
 
 	// The model is fixed in the world; locomotion moves the player rig.
-	rigPos       mgl32.Vec3
-	rigYaw       float32
-	rigY         float32
-	vy           float32
-	grounded     bool
-	jumpHeld     bool
-	viewPitch    float32
-	orbit        bool
-	platforms    []scene.Platform
-	fireworks    *gfx.Fireworks
-	cleared      [7]bool
-	warpAt       float64
-	warpLevel    int
-	respawnPos   mgl32.Vec3
-	respawnY     float32
+	rigPos     mgl32.Vec3
+	rigYaw     float32
+	rigY       float32
+	vy         float32
+	grounded   bool
+	jumpHeld   bool
+	viewPitch  float32
+	orbit      bool
+	platforms  []scene.Platform
+	fireworks  *gfx.Fireworks
+	cleared    [7]bool
+	warpAt     float64
+	warpLevel  int
+	respawnPos mgl32.Vec3
+	respawnY   float32
+	// fellT counts down once the rig is standing on the valley floor; when it
+	// reaches zero the player goes back to the start of the current course.
+	fellT        float32
 	airJumps     int
 	dashT        float32
 	dashCd       float32
@@ -663,19 +666,60 @@ func (a *app) updateFromController(dt float32) {
 	a.glideHeld = glideHeld
 }
 
+// plazaGates are the outward normals of the four gate openings. The wall is a
+// 16-gon with a gate every fourth segment, so they sit on the cardinal axes.
+var plazaGates = [4][2]float32{{0, 1}, {1, 0}, {0, -1}, {-1, 0}}
+
+const (
+	// plazaWallRadius is where the 16-gon wall and its gates stand (plazaRadius
+	// is the inner limit the stonework pushes the player back to).
+	plazaWallRadius = 14.0
+	// plazaGateHalf is half the clear width of a gate opening (the piers stand at
+	// ±2.05 with a 1.6 m footprint).
+	plazaGateHalf = 1.15
+	// plazaGateSpan is how far either side of the wall the doorway still applies,
+	// so the opening guides the player instead of just letting them through.
+	plazaGateSpan = 2.5
+)
+
+// inPlazaGate reports whether (x, z) lies inside one of the gate openings and
+// returns the position with its offset clamped within the door frame, so the
+// piers still stop the player.
+func inPlazaGate(x, z float32) (float32, float32, bool) {
+	dx, dz := x-plazaCentre[0], z-plazaCentre[2]
+	for _, n := range plazaGates {
+		tx, tz := -n[1], n[0]
+		along := dx*n[0] + dz*n[1]
+		if absf(along-plazaWallRadius) > plazaGateSpan {
+			continue
+		}
+		across := dx*tx + dz*tz
+		if absf(across) > plazaGateHalf+0.25 {
+			continue
+		}
+		across = clamp(across, -plazaGateHalf, plazaGateHalf)
+		return plazaCentre[0] + n[0]*along + tx*across,
+			plazaCentre[2] + n[1]*along + tz*across, true
+	}
+	return 0, 0, false
+}
+
 // moveRig applies a horizontal step, treating the plaza wall, the gate piers
 // and the sides of higher platforms as obstacles.
 func (a *app) moveRig(move mgl32.Vec3) {
 	nx := a.rigPos[0] + move[0]
 	nz := a.rigPos[2] + move[2]
 
-	// The north gate is the only opening in the wall; the radial clamp keeps
-	// the player inside everywhere else. The tolerance stops floating point
-	// rounding from reporting "already outside" right after a clamp.
-	inside := plazaDistance(a.rigPos[0], a.rigPos[2]) <= plazaRadius+0.3
-	if inside && plazaDistance(nx, nz) > plazaRadius {
-		throughGate := absf(nx) <= 1.05 && nz < plazaCentre[2]-plazaRadius
-		if !throughGate {
+	// The wall blocks the player everywhere except at the four gate openings, so
+	// nothing invisible stops them: walk into a doorway and you go through, walk
+	// into the stonework and you are held at the wall. The tolerance stops
+	// floating point rounding from reporting "already outside" after a clamp.
+	if gx, gz, inGate := inPlazaGate(nx, nz); inGate {
+		// Only the door frame constrains the player here.
+		nx, nz = gx, gz
+	} else {
+		inside := plazaDistance(a.rigPos[0], a.rigPos[2]) <= plazaRadius+0.3
+		if inside != (plazaDistance(nx, nz) <= plazaRadius) {
 			d := mgl32.Vec3{nx - plazaCentre[0], 0, nz - plazaCentre[2]}
 			if l := d.Len(); l > 0.0001 {
 				s := plazaRadius / l
@@ -683,13 +727,6 @@ func (a *app) moveRig(move mgl32.Vec3) {
 				nz = plazaCentre[2] + d[2]*s
 			}
 		}
-	}
-
-	// Keep the player inside the gate opening while passing through the wall.
-	// Only applies while the player is at the plaza: the same Z band also
-	// exists far away (level five starts at z=-18) and must not clamp there.
-	if inside && nz > scene.GateZ-2.0 && nz < scene.GateZ+2.0 {
-		nx = clamp(nx, -1.05, 1.05)
 	}
 
 	// A platform side higher than a step blocks the move instead of letting
@@ -943,9 +980,10 @@ func (a *app) stepDash(dt float32) {
 }
 
 // groundAt returns the highest walkable top at (x, z) that is not above
-// maxTop. The plaza floor and the level's platform slabs are considered.
+// maxTop. The plaza floor, the level's platform slabs and the valley landscape
+// are considered.
 func (a *app) groundAt(x, z, maxTop float32) (float32, bool) {
-	best, found := float32(0), false
+	best, found := float32(-1000), false
 	if plazaDistance(x, z) <= plazaFloorRadius && maxTop >= 0 {
 		best, found = 0, true
 	}
@@ -959,12 +997,37 @@ func (a *app) groundAt(x, z, maxTop float32) (float32, bool) {
 			}
 		}
 	}
+	if top, ok := scene.ValleyTop(x, z); ok && top <= maxTop && (!found || top > best) {
+		best, found = top, true
+	}
 	return best, found
+}
+
+// onValleyFloor reports whether the rig is standing on the landscape rather than
+// on the plaza or a course slab.
+func (a *app) onValleyFloor() bool {
+	top, ok := scene.ValleyTop(a.rigPos[0], a.rigPos[2])
+	return ok && absf(a.rigY-top) < 0.3
+}
+
+// respawnAtCourseStart puts the rig back on the start of the current course.
+func (a *app) respawnAtCourseStart() {
+	a.rigPos = a.respawnPos
+	a.rigY = a.respawnY
+	a.vy = 0
+	a.grounded = true
+	a.prevZ = a.rigPos[2]
+	a.airJumps = 1
+	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
+	a.fellT = 0
 }
 
 // updatePhysics keeps the rig on the ground, applies gravity while airborne
 // and puts the player back at the start of the current course after a miss.
 func (a *app) updatePhysics(dt float32) {
+	if a.updateFellTimer(dt) {
+		return
+	}
 	a.stepDash(dt)
 	a.checkRings()
 	if a.grounded {
@@ -1023,16 +1086,43 @@ func (a *app) updatePhysics(dt float32) {
 		}
 	}
 
-	if a.rigY < -9 {
-		log.Printf("missed a jump — back to the course start")
-		a.rigPos = a.respawnPos
-		a.rigY = a.respawnY
-		a.vy = 0
-		a.grounded = true
-		a.prevZ = a.rigPos[2]
-		a.airJumps = 1
-		a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
+	if a.rigY < voidFloor {
+		log.Printf("fell out of the world — back to the course start")
+		a.respawnAtCourseStart()
 	}
+}
+
+// groundGrace is how long the player may stand on the valley floor before being
+// put back on the course. The landscape is walkable now, so a miss no longer
+// snaps them away instantly — they get a moment to look around first.
+const groundGrace = 3.0
+
+// voidFloor is far below the deepest point of the valley; reaching it means the
+// player left the landscape entirely, so there is nothing to stand on.
+const voidFloor = -120.0
+
+// updateFellTimer counts down once the rig has touched the valley and reports
+// whether the player was just put back on the course start. The clock keeps
+// running through small hops on the grass, so bouncing on the spot cannot stall
+// the reset; only standing on the plaza or a course slab clears it.
+func (a *app) updateFellTimer(dt float32) bool {
+	if a.grounded && !a.onValleyFloor() {
+		a.fellT = 0
+		return false
+	}
+	if a.fellT == 0 && !a.onValleyFloor() {
+		return false // still in the air over the courses, nothing to count yet
+	}
+	if a.fellT == 0 {
+		a.fellT = groundGrace
+	}
+	a.fellT -= dt
+	if a.fellT > 0 {
+		return false
+	}
+	log.Printf("landed in the valley — back to the course start")
+	a.respawnAtCourseStart()
+	return true
 }
 
 // startBounce launches the player off a trampoline deck. It is called wherever
@@ -1286,7 +1376,7 @@ func (a *app) renderEyes() {
 	}
 	player := a.player()
 	for eye := 0; eye < 2; eye++ {
-		proj := vr.Projection(eye, 0.05, 400)
+		proj := vr.Projection(eye, 0.05, 1200)
 		headToEye := player.Mul4(head).Mul4(vr.EyeToHead(eye))
 		view := headToEye.Inv()
 		camPos := headToEye.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
@@ -1324,7 +1414,7 @@ func (a *app) renderWindow() {
 	gl.Viewport(0, 0, int32(w), int32(h))
 	aspect := float32(w) / float32(h)
 	view, eye, fov := a.windowCamera()
-	proj := mgl32.Perspective(fov, aspect, 0.05, 400)
+	proj := mgl32.Perspective(fov, aspect, 0.05, 1200)
 	a.renderer.Draw(view, proj, eye, bg)
 	if a.onGoal {
 		a.renderer.DrawGoalNeon(view, proj, a.goalNeon, eye, a.neonPulse())
