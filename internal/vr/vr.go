@@ -36,6 +36,47 @@ func Init() error {
 
 func Shutdown() { C.govr_vr_shutdown() }
 
+// InitActions loads the SteamVR action manifest that binds app actions such
+// as the dash button, which the legacy button enum cannot express.
+func InitActions(manifest string) error {
+	path := C.CString(manifest)
+	defer C.free(unsafe.Pointer(path))
+	buf := C.malloc(256)
+	defer C.free(buf)
+	if code := C.govr_vr_init_actions(path, (*C.char)(buf), 256); code != 1 {
+		return fmt.Errorf("%s", C.GoString((*C.char)(buf)))
+	}
+	return nil
+}
+
+// Actions is the game input read through the SteamVR action manifest: the
+// legacy controller state is not served once a manifest is loaded.
+type Actions struct {
+	MoveX, MoveY float32
+	TurnX        float32
+	Trigger      float32
+	Jump, Dash   bool
+}
+
+// ReadActions samples the action set. ok is false when the manifest is not
+// loaded (or the action set is not active), in which case callers fall back to
+// Controller().
+func ReadActions() (Actions, bool) {
+	var moveX, moveY, turnX, trigger C.float
+	var jump, dash C.int
+	if C.govr_vr_actions(&moveX, &moveY, &turnX, &trigger, &jump, &dash) != 1 {
+		return Actions{}, false
+	}
+	return Actions{
+		MoveX:   float32(moveX),
+		MoveY:   float32(moveY),
+		TurnX:   float32(turnX),
+		Trigger: float32(trigger),
+		Jump:    jump != 0,
+		Dash:    dash != 0,
+	}, true
+}
+
 // RenderTargetSize returns SteamVR's recommended per-eye texture size.
 func RenderTargetSize() (int32, int32) {
 	var w, h C.int

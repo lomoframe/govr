@@ -131,6 +131,7 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform) {
 
 	platforms = append(platforms, trampolineLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 	platforms = append(platforms, stepsLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
+	platforms = append(platforms, longJumpLevel(&rock, &stoneTrim, &goldTrim, &glow)...)
 
 	return []Part{
 		rock.mesh([4]float32{1, 1, 1, 1}, 0, false),

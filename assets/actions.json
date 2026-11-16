@@ -1,0 +1,73 @@
+{
+   "actions" : [
+      {
+         "name" : "/actions/govr/in/move",
+         "requirement" : "mandatory",
+         "type" : "vector2"
+      },
+      {
+         "name" : "/actions/govr/in/turn",
+         "requirement" : "mandatory",
+         "type" : "vector2"
+      },
+      {
+         "name" : "/actions/govr/in/trigger",
+         "requirement" : "mandatory",
+         "type" : "vector1"
+      },
+      {
+         "name" : "/actions/govr/in/jump",
+         "requirement" : "mandatory",
+         "type" : "boolean"
+      },
+      {
+         "name" : "/actions/govr/in/dash",
+         "requirement" : "mandatory",
+         "type" : "boolean"
+      }
+   ],
+   "action_sets" : [
+      {
+         "name" : "/actions/govr",
+         "usage" : "leftright"
+      }
+   ],
+   "default_bindings" : [
+      {
+         "binding_url" : "govr_frame_controller.json",
+         "controller_type" : "frame_controller"
+      }
+   ],
+   "localization" : [
+      {
+         "language_tag" : "en_US",
+         "string" : "/actions/govr/in/move",
+         "localized_string" : "Move"
+      },
+      {
+         "language_tag" : "en_US",
+         "string" : "/actions/govr/in/turn",
+         "localized_string" : "Turn"
+      },
+      {
+         "language_tag" : "en_US",
+         "string" : "/actions/govr/in/trigger",
+         "localized_string" : "Teleport aim"
+      },
+      {
+         "language_tag" : "en_US",
+         "string" : "/actions/govr/in/jump",
+         "localized_string" : "Jump"
+      },
+      {
+         "language_tag" : "en_US",
+         "string" : "/actions/govr/in/dash",
+         "localized_string" : "Dash"
+      },
+      {
+         "language_tag" : "en_US",
+         "string" : "/actions/govr",
+         "localized_string" : "govr"
+      }
+   ]
+}

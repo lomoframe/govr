@@ -236,17 +236,25 @@ func trampolineCourse(t *testing.T) []scene.Platform {
 }
 
 // stepsCourse returns the third course in play order: the launch pad, the
-// stone steps and the level-three goal.
+// stone steps and the level-three goal. It stops at that goal so the fourth
+// course is not pulled in.
 func stepsCourse(t *testing.T) []scene.Platform {
 	t.Helper()
 	all := scene.Plaza().Platforms
+	first, last := -1, -1
 	for i, p := range all {
-		if p.Level == 2 {
-			return all[i+1:]
+		if first < 0 && p.Level == 2 {
+			first = i + 1
+		}
+		if p.Level == 3 {
+			last = i
+			break
 		}
 	}
-	t.Fatal("level two has no goal platform")
-	return nil
+	if first < 0 || last < first {
+		t.Fatal("level three layout is incomplete")
+	}
+	return all[first : last+1]
 }
 
 // TestStepsNeedTheDoubleJump proves the third course cannot be cheated with a
@@ -365,6 +373,196 @@ func TestJumpBudgetResets(t *testing.T) {
 	}
 	if !a.grounded || a.airJumps != 1 {
 		t.Fatalf("after landing: grounded=%v airJumps=%d", a.grounded, a.airJumps)
+	}
+}
+
+// fourthCourse returns the fourth course in play order: the launch pad, the
+// long-jump slabs and the level-four goal.
+func fourthCourse(t *testing.T) []scene.Platform {
+	t.Helper()
+	all := scene.Plaza().Platforms
+	for i, p := range all {
+		if p.Level == 3 {
+			return all[i+1:]
+		}
+	}
+	t.Fatal("level three has no goal platform")
+	return nil
+}
+
+// jumpAirtime is how long a hop stays above rise metres: a single jump, or a
+// ground jump plus the air jump at the apex (the double jump).
+func jumpAirtime(rise float64, double bool) float64 {
+	v, g := float64(jumpSpeed), float64(gravity)
+	if !double {
+		if rise > 0 {
+			disc := v*v - 2*g*rise
+			if disc <= 0 {
+				return 0
+			}
+			return (v + math.Sqrt(disc)) / g
+		}
+		return 2 * v / g
+	}
+	apex := v * v / (2 * g)
+	disc := v*v + 2*g*(apex-rise)
+	if disc < 0 {
+		return 0
+	}
+	return v/g + (v+math.Sqrt(disc))/g
+}
+
+// dashReach is the extra horizontal distance one dash adds: the burst plus the
+// inertia it hands over.
+func dashReach() float64 {
+	burst := float64(dashSpeed) * float64(dashDuration)
+	slide := float64(dashSpeed) * float64(dashKeep) / float64(dashDrag)
+	return burst + slide
+}
+
+// TestLongJumpsNeedTheDash checks the fourth course against all three ranges:
+// a single jump and even a double jump fall short, while double jump plus the
+// air dash clears every gap.
+func TestLongJumpsNeedTheDash(t *testing.T) {
+	course := fourthCourse(t)
+	speed := float64(walkSpeed)
+	dash := dashReach()
+	for i := 1; i < len(course); i++ {
+		from, to := course[i-1], course[i]
+		dx := float64(to.Center[0] - from.Center[0])
+		dz := float64(to.Center[1] - from.Center[1])
+		dist := math.Hypot(dx, dz)
+		ux, uz := dx/dist, dz/dist
+		extFrom := float64(from.Half[0])*math.Abs(ux) + float64(from.Half[1])*math.Abs(uz)
+		extTo := float64(to.Half[0])*math.Abs(ux) + float64(to.Half[1])*math.Abs(uz)
+		gap := dist - extFrom - extTo
+		rise := float64(to.Top - from.Top)
+
+		single := speed * jumpAirtime(rise, false)
+		double := speed * jumpAirtime(rise, true)
+		if single >= gap {
+			t.Errorf("slab %d -> %d: %.2fm gap is reachable with one jump", i-1, i, gap)
+		}
+		if double >= gap {
+			t.Errorf("slab %d -> %d: %.2fm gap is reachable with the double jump alone (%.2fm)",
+				i-1, i, gap, double)
+		}
+		if double+dash < gap+0.12 {
+			t.Errorf("slab %d -> %d: %.2fm gap still needs more than double jump + dash (%.2fm)",
+				i-1, i, gap, double+dash)
+		}
+	}
+}
+
+// TestDoubleJumpPlusDashClearsTheLongJumps hops every gap with a ground jump,
+// the air jump at the apex and a dash, and expects to land on the next slab.
+func TestDoubleJumpPlusDashClearsTheLongJumps(t *testing.T) {
+	course := fourthCourse(t)
+	if last := course[len(course)-1]; last.Level != 4 {
+		t.Fatalf("level four ends on a platform with level %d", last.Level)
+	}
+	const dt = 1.0 / 120
+
+	for i := 1; i < len(course); i++ {
+		from, to := course[i-1], course[i]
+		dx := float64(to.Center[0] - from.Center[0])
+		dz := float64(to.Center[1] - from.Center[1])
+		dist := math.Hypot(dx, dz)
+		ux, uz := float32(dx/dist), float32(dz/dist)
+
+		ext := float64(from.Half[0])*math.Abs(float64(ux)) + float64(from.Half[1])*math.Abs(float64(uz))
+		start := float32(ext) - 0.12
+		a := testApp()
+		a.rigPos = mgl32.Vec3{from.Center[0] + ux*start, 0, from.Center[1] + uz*start}
+		a.rigY = from.Top
+		a.grounded = true
+		// Face the target so the dash locks onto it.
+		a.rigYaw = float32(math.Atan2(-float64(ux), -float64(uz)))
+
+		a.tryJump()
+		double, dashed := false, false
+		landed := false
+		for step := 0; step < 1200; step++ {
+			if !double && a.vy <= 0 {
+				a.tryJump()
+				double = true
+			}
+			if double && !dashed {
+				a.tryDash()
+				dashed = true
+			}
+			a.moveRig(mgl32.Vec3{ux * walkSpeed * dt, 0, uz * walkSpeed * dt})
+			a.updatePhysics(dt)
+			if a.grounded {
+				landed = true
+				break
+			}
+		}
+		if !landed {
+			t.Fatalf("slab %d -> %d: still airborne after 10s", i-1, i)
+		}
+		if absf(a.rigY-to.Top) > 0.02 {
+			t.Fatalf("slab %d -> %d: landed at y=%.2f, want %.2f", i-1, i, a.rigY, to.Top)
+		}
+		if absf(a.rigPos[0]-to.Center[0]) > to.Half[0]+0.15 ||
+			absf(a.rigPos[2]-to.Center[1]) > to.Half[1]+0.15 {
+			t.Fatalf("slab %d -> %d: landed at (%.2f, %.2f) outside the target",
+				i-1, i, a.rigPos[0], a.rigPos[2])
+		}
+	}
+}
+
+// TestDashMovesTheRigForward checks the dash burst covers roughly
+// dashSpeed*dashDuration metres along the facing direction.
+func TestDashMovesTheRigForward(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{0, 0, 0}
+	a.rigY = 0
+	a.grounded = true
+	a.rigYaw = 0 // forward is -Z
+
+	a.tryDash()
+	start := a.rigPos[2]
+	for i := 0; i < 60; i++ {
+		a.updatePhysics(1.0 / 120)
+	}
+	moved := float64(start - a.rigPos[2])
+	want := dashReach()
+	if moved < want*0.8 || moved > want*1.2 {
+		t.Fatalf("dash moved %.2fm, want about %.2fm", moved, want)
+	}
+	if absf(a.rigPos[0]) > 0.01 {
+		t.Fatalf("dash drifted sideways to x=%.2f", a.rigPos[0])
+	}
+}
+
+// TestDashKeepsMomentum checks the burst hands its speed over to the decaying
+// inertia instead of stopping dead.
+func TestDashKeepsMomentum(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{0, 0, 0}
+	a.rigY = 0
+	a.grounded = true
+	a.rigYaw = 0 // forward is -Z
+	a.tryDash()
+
+	dt := float32(1.0 / 120)
+	burstFrames := int(dashDuration/dt) + 2
+	for i := 0; i < burstFrames; i++ {
+		a.updatePhysics(dt)
+	}
+	if a.dashT > 0 {
+		t.Fatalf("burst still running after %.2fs", dashDuration)
+	}
+	if a.dashVel.Len() < 1 {
+		t.Fatalf("no inertia after the burst: speed %.2f", a.dashVel.Len())
+	}
+	afterBurst := a.rigPos[2]
+	for i := 0; i < 12; i++ { // 0.1 s
+		a.updatePhysics(dt)
+	}
+	if moved := float64(afterBurst - a.rigPos[2]); moved < 0.3 {
+		t.Fatalf("only slid %.2fm after the burst, want visible inertia", moved)
 	}
 }
 

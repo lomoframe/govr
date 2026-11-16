@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/go-gl/glfw/v3.3/glfw"
@@ -64,12 +65,17 @@ type app struct {
 	orbit        bool
 	platforms    []scene.Platform
 	fireworks    *gfx.Fireworks
-	cleared      [4]bool
+	cleared      [5]bool
 	warpAt       float64
 	warpLevel    int
 	respawnPos   mgl32.Vec3
 	respawnY     float32
 	airJumps     int
+	dashT        float32
+	dashCd       float32
+	dashDir      mgl32.Vec3
+	dashVel      mgl32.Vec3
+	dashHeld     bool
 	teleportHeld bool
 	markerPos    mgl32.Vec3
 	markerValid  bool
@@ -95,7 +101,7 @@ func main() {
 	shotFrames := flag.Int("frames", 40, "frames to render before -screenshot")
 	heightM := flag.Float64("model-height", 1.75, "displayed model height in metres")
 	sceneName := flag.String("scene", "plaza", "backdrop scene: plaza or void")
-	startLevel := flag.Int("level", 1, "start on this course (1-3), skipping the earlier ones")
+	startLevel := flag.Int("level", 1, "start on this course (1-4), skipping the earlier ones")
 	playAnim := flag.Bool("anim", true, "play the model's animation clip")
 	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
@@ -197,6 +203,7 @@ func main() {
 		spawn := courseSpawns[*startLevel]
 		a.rigPos = mgl32.Vec3{spawn.x, 0, spawn.z}
 		a.rigY = spawn.top
+		a.rigYaw = spawn.yaw
 		a.respawnPos = a.rigPos
 		a.respawnY = a.rigY
 		log.Printf("starting on level %d: %s", *startLevel, spawn.name)
@@ -220,6 +227,16 @@ func main() {
 		} else {
 			defer vr.Shutdown()
 			a.vrActive = true
+			// The right-hand X has no legacy button bit; the action manifest
+			// binds it (and only it) to the dash action. SteamVR wants an
+			// absolute manifest path.
+			if manifest, err := filepath.Abs("assets/actions.json"); err != nil {
+				log.Printf("dash action manifest path: %v (dash falls back to grip)", err)
+			} else if err := vr.InitActions(manifest); err != nil {
+				log.Printf("dash action manifest: %v (dash falls back to grip)", err)
+			} else {
+				log.Printf("dash bound to right X via %s", manifest)
+			}
 			ew, eh := vr.RenderTargetSize()
 			if *eyeScale > 0 && *eyeScale != 1 {
 				ew = int32(float32(ew) * float32(*eyeScale))
@@ -428,7 +445,15 @@ const (
 	// bounceSpeed is the trampoline launch: an apex of about 4.4 m, which is
 	// what makes the second course's 3.6 m deck spacing work.
 	bounceSpeed = 9.85
-	// warpDelay is how long the level-one fireworks play before the teleport.
+	// The dash is a short forward burst that keeps dashKeep of its speed as
+	// decaying inertia afterwards, so it slides out instead of stopping dead.
+	// Burst plus slide covers about 2.1 m and is additive to stick movement.
+	dashSpeed    = 9.0
+	dashDuration = 0.16
+	dashKeep     = 0.6
+	dashDrag     = 8.0
+	dashCooldown = 0.7
+	// warpDelay is how long the fireworks play before the next teleport.
 	warpDelay = 6.0
 )
 
@@ -466,6 +491,13 @@ func (a *app) updateDesktop(dt float32) {
 		a.tryJump()
 	}
 	a.jumpHeld = space
+
+	dash := a.win.GetKey(glfw.KeyLeftShift) == glfw.Press ||
+		a.win.GetKey(glfw.KeyRightShift) == glfw.Press
+	if dash && !a.dashHeld {
+		a.tryDash()
+	}
+	a.dashHeld = dash
 }
 
 // updateFromController drives the player rig: left stick walks, right stick
@@ -479,23 +511,24 @@ func (a *app) debugControllers() {
 		return
 	}
 	a.lastDebug = now
-	for _, hand := range []int{vr.LeftHand, vr.RightHand} {
-		dev, st, ok := vr.Controller(hand)
-		if !ok {
-			log.Printf("dbg hand=%d: no controller", hand)
-			continue
-		}
-		_, poseOK := vr.Pose(int(dev))
-		log.Printf("dbg hand=%d dev=%d pose=%v raw=0x%x axis=(%.2f,%.2f) trigAxis=%.2f trigger=%v grip=%v",
-			hand, dev, poseOK, st.Raw, st.AxisX, st.AxisY, st.TriggerAxis, st.Trigger, st.Grip)
-		if axes, ok := vr.ControllerAxes(uint32(dev)); ok {
-			if anyAxis(axes) {
-				log.Printf("dbg hand=%d axes a0=(%.2f,%.2f) a1=(%.2f,%.2f) a2=(%.2f,%.2f) a3=(%.2f,%.2f) a4=(%.2f,%.2f)",
-					hand, axes[0][0], axes[0][1], axes[1][0], axes[1][1], axes[2][0], axes[2][1],
-					axes[3][0], axes[3][1], axes[4][0], axes[4][1])
+
+	ldev, _, lok := vr.Controller(vr.LeftHand)
+	rdev, _, rok := vr.Controller(vr.RightHand)
+	log.Printf("dbg controllers left=%v(%d) right=%v(%d)", lok, ldev, rok, rdev)
+
+	if act, ok := vr.ReadActions(); ok {
+		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v",
+			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash)
+	} else {
+		// Legacy fallback is in use; the raw button bits are the useful detail.
+		for _, hand := range []int{vr.LeftHand, vr.RightHand} {
+			if dev, st, ok := vr.Controller(hand); ok {
+				log.Printf("dbg hand=%d dev=%d raw=0x%x axis=(%.2f,%.2f) trigAxis=%.2f trigger=%v grip=%v",
+					hand, dev, st.Raw, st.AxisX, st.AxisY, st.TriggerAxis, st.Trigger, st.Grip)
 			}
 		}
 	}
+
 	headYaw := float32(0)
 	if head, ok := vr.Pose(0); ok {
 		headYaw = float32(math.Atan2(float64(head[8]), float64(head[10])))
@@ -524,59 +557,85 @@ func (a *app) headYaw() float32 {
 
 func (a *app) updateFromController(dt float32) {
 	a.debugControllers()
-	jumpPressed := false
-	if _, st, ok := vr.Controller(vr.LeftHand); ok {
-		jumpPressed = jumpPressed || st.A
-		if st.AxisX != 0 || st.AxisY != 0 {
-			yaw := a.facingYaw()
-			forward := mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
-			right := mgl32.Vec3{float32(math.Cos(float64(yaw))), 0, -float32(math.Sin(float64(yaw)))}
-			move := forward.Mul(st.AxisY * dt * walkSpeed).Add(right.Mul(st.AxisX * dt * walkSpeed))
-			a.dbgStick = [2]float32{st.AxisX, st.AxisY}
-			a.dbgMove = move
-			a.moveRig(move)
-		} else {
-			a.dbgMove = mgl32.Vec3{}
+
+	var moveX, moveY, turnX, trigger float32
+	jumpPressed, dashPressed := false, false
+	if act, ok := vr.ReadActions(); ok {
+		moveX, moveY = act.MoveX, act.MoveY
+		turnX, trigger = act.TurnX, act.Trigger
+		jumpPressed, dashPressed = act.Jump, act.Dash
+	} else {
+		// The manifest did not load (or the action set is inactive): fall back
+		// to legacy controller state, where X is not available at all.
+		if _, st, ok := vr.Controller(vr.LeftHand); ok {
+			moveX, moveY = st.AxisX, st.AxisY
+			jumpPressed = jumpPressed || st.A
+		}
+		if _, st, ok := vr.Controller(vr.RightHand); ok {
+			turnX = st.AxisX
+			trigger = st.TriggerAxis
+			if st.Trigger && trigger < 1 {
+				trigger = 1
+			}
+			jumpPressed = jumpPressed || st.A
+			dashPressed = st.Grip
 		}
 	}
-	if _, st, ok := vr.Controller(vr.RightHand); ok {
-		jumpPressed = jumpPressed || st.A
-		if st.AxisX != 0 {
-			a.rigYaw = wrapAngle(a.rigYaw - st.AxisX*dt*turnSpeed)
-		}
-		if st.TriggerAxis > 0.3 || st.Trigger {
-			// Aim while held, move on release.
-			if target, ok := a.aimTarget(); ok {
-				a.markerPos, a.markerValid = target, true
-				if a.vrDebug {
-					log.Printf("dbg aim hit=(%.2f %.2f y=%.2f) trigger=%.2f", target[0], target[2], target[1], st.TriggerAxis)
-				}
-			} else {
-				a.markerValid = false
-				if a.vrDebug {
-					log.Printf("dbg aim miss trigger=%.2f", st.TriggerAxis)
-				}
+
+	if moveX != 0 || moveY != 0 {
+		yaw := a.facingYaw()
+		forward := mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
+		right := mgl32.Vec3{float32(math.Cos(float64(yaw))), 0, -float32(math.Sin(float64(yaw)))}
+		move := forward.Mul(moveY * dt * walkSpeed).Add(right.Mul(moveX * dt * walkSpeed))
+		a.dbgStick = [2]float32{moveX, moveY}
+		a.dbgMove = move
+		a.moveRig(move)
+	} else {
+		a.dbgMove = mgl32.Vec3{}
+	}
+
+	if turnX != 0 {
+		a.rigYaw = wrapAngle(a.rigYaw - turnX*dt*turnSpeed)
+	}
+
+	if trigger > 0.3 {
+		// Aim while held, move on release.
+		if target, ok := a.aimTarget(); ok {
+			a.markerPos, a.markerValid = target, true
+			if a.vrDebug {
+				log.Printf("dbg aim hit=(%.2f %.2f y=%.2f) trigger=%.2f", target[0], target[2], target[1], trigger)
 			}
-			a.teleportHeld = true
 		} else {
-			if a.teleportHeld && a.markerValid {
-				a.rigPos = mgl32.Vec3{a.markerPos[0], 0, a.markerPos[2]}
-				a.rigY = a.markerPos[1]
-				a.vy = 0
-				a.grounded = true
-				a.airJumps = 1
-				log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f y=%.2f)",
-					a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2], a.rigY)
-			}
-			a.teleportHeld = false
 			a.markerValid = false
+			if a.vrDebug {
+				log.Printf("dbg aim miss trigger=%.2f", trigger)
+			}
 		}
+		a.teleportHeld = true
+	} else {
+		if a.teleportHeld && a.markerValid {
+			a.rigPos = mgl32.Vec3{a.markerPos[0], 0, a.markerPos[2]}
+			a.rigY = a.markerPos[1]
+			a.vy = 0
+			a.grounded = true
+			a.airJumps = 1
+			a.dashT, a.dashCd, a.dashVel = 0, 0, mgl32.Vec3{}
+			log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f y=%.2f)",
+				a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2], a.rigY)
+		}
+		a.teleportHeld = false
+		a.markerValid = false
 	}
 
 	if jumpPressed && !a.jumpHeld {
 		a.tryJump()
 	}
 	a.jumpHeld = jumpPressed
+
+	if dashPressed && !a.dashHeld {
+		a.tryDash()
+	}
+	a.dashHeld = dashPressed
 }
 
 // moveRig applies a horizontal step, treating the plaza wall, the gate piers
@@ -639,6 +698,52 @@ func (a *app) tryJump() {
 	}
 }
 
+// tryDash starts a short forward burst along the current facing. The direction
+// is locked in so turning the head mid-dash does not curve it.
+func (a *app) tryDash() {
+	if a.dashT > 0 || a.dashCd > 0 {
+		return
+	}
+	yaw := a.facingYaw()
+	a.dashDir = mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
+	a.dashT = dashDuration
+	a.dashCd = dashCooldown
+	if a.vrDebug {
+		log.Printf("dash %.1f° at (%.2f, %.2f y=%.2f)", yaw*180/math.Pi, a.rigPos[0], a.rigPos[2], a.rigY)
+	}
+}
+
+// stepDash advances an active dash and the inertia it leaves behind. Both are
+// additive to stick movement, so a dash covers the same extra distance whether
+// or not the player is walking.
+func (a *app) stepDash(dt float32) {
+	if a.dashCd > 0 {
+		a.dashCd -= dt
+	}
+
+	// Carried momentum from a dash that already ended, decaying exponentially.
+	if speed := a.dashVel.Len(); speed > 0.05 {
+		a.moveRig(a.dashVel.Mul(dt))
+		a.dashVel = a.dashVel.Mul(float32(math.Exp(-dashDrag * float64(dt))))
+	} else if speed != 0 {
+		a.dashVel = mgl32.Vec3{}
+	}
+
+	if a.dashT <= 0 {
+		return
+	}
+	step := dt
+	if step > a.dashT {
+		step = a.dashT
+	}
+	a.dashT -= step
+	a.moveRig(a.dashDir.Mul(dashSpeed * step))
+	if a.dashT <= 0 {
+		// Hand 60% of the burst over to the decaying inertia.
+		a.dashVel = a.dashDir.Mul(dashSpeed * dashKeep)
+	}
+}
+
 // groundAt returns the highest walkable top at (x, z) that is not above
 // maxTop. The plaza floor and the level's platform slabs are considered.
 func (a *app) groundAt(x, z, maxTop float32) (float32, bool) {
@@ -662,6 +767,7 @@ func (a *app) groundAt(x, z, maxTop float32) (float32, bool) {
 // updatePhysics keeps the rig on the ground, applies gravity while airborne
 // and puts the player back at the start of the current course after a miss.
 func (a *app) updatePhysics(dt float32) {
+	a.stepDash(dt)
 	if a.grounded {
 		if s, ok := a.groundAt(a.rigPos[0], a.rigPos[2], a.rigY+stepUp); ok && s >= a.rigY-0.3 {
 			a.rigY = s
@@ -695,6 +801,7 @@ func (a *app) updatePhysics(dt float32) {
 		a.vy = 0
 		a.grounded = true
 		a.airJumps = 1
+		a.dashT, a.dashCd, a.dashVel = 0, 0, mgl32.Vec3{}
 	}
 }
 
@@ -751,13 +858,14 @@ func (a *app) checkGoal() {
 }
 
 // courseSpawns[N] is where course N begins. Course 1 starts on the plaza
-// bridge, so only 2 and 3 are teleport targets.
-var courseSpawns = [4]struct {
-	x, z, top float32
-	name      string
+// bridge, so only 2-4 are teleport targets.
+var courseSpawns = [5]struct {
+	x, z, top, yaw float32
+	name           string
 }{
-	2: {scene.TrampolineStartX, scene.TrampolineStartZ, scene.TrampolineStartTop, "trampoline course"},
-	3: {scene.StepsStartX, scene.StepsStartZ, scene.StepsStartTop, "stone steps"},
+	2: {scene.TrampolineStartX, scene.TrampolineStartZ, scene.TrampolineStartTop, 0, "trampoline course"},
+	3: {scene.StepsStartX, scene.StepsStartZ, scene.StepsStartTop, 0, "stone steps"},
+	4: {scene.LongJumpStartX, scene.LongJumpStartZ, scene.LongJumpStartTop, math.Pi / 2, "dash course"},
 }
 
 // updateWarp moves the player to the next course once the fireworks have had
@@ -773,8 +881,9 @@ func (a *app) updateWarp() {
 	a.vy = 0
 	a.grounded = true
 	a.airJumps = 1
-	// Face north along the course, whatever way the headset is turned.
-	a.rigYaw = wrapAngle(-a.headYaw())
+	a.dashT, a.dashCd, a.dashVel = 0, 0, mgl32.Vec3{}
+	// Face along the course, whatever way the headset is turned.
+	a.rigYaw = wrapAngle(spawn.yaw - a.headYaw())
 	a.viewPitch = 0
 	a.markerValid, a.teleportHeld = false, false
 	a.respawnPos = a.rigPos
@@ -1092,14 +1201,4 @@ func absf(v float32) float32 {
 // readable in logs and never drifts into large values.
 func wrapAngle(a float32) float32 {
 	return float32(math.Atan2(math.Sin(float64(a)), math.Cos(float64(a))))
-}
-
-// anyAxis reports whether any raw axis pair is off centre.
-func anyAxis(axes [5][2]float32) bool {
-	for _, a := range axes {
-		if absf(a[0]) > 0.01 || absf(a[1]) > 0.01 {
-			return true
-		}
-	}
-	return false
 }

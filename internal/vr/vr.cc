@@ -14,6 +14,17 @@ vr::IVRSystem *g_sys = nullptr;
 vr::IVRCompositor *g_comp = nullptr;
 vr::TrackedDevicePose_t g_poses[vr::k_unMaxTrackedDeviceCount];
 
+// Action handles from the app manifest. Once an app loads a manifest SteamVR
+// stops serving legacy controller state, so every button and axis govr needs
+// has to come through these actions.
+vr::VRActionSetHandle_t g_actionSet = vr::k_ulInvalidActionSetHandle;
+vr::VRActionHandle_t g_actMove = vr::k_ulInvalidActionHandle;
+vr::VRActionHandle_t g_actTurn = vr::k_ulInvalidActionHandle;
+vr::VRActionHandle_t g_actTrigger = vr::k_ulInvalidActionHandle;
+vr::VRActionHandle_t g_actJump = vr::k_ulInvalidActionHandle;
+vr::VRActionHandle_t g_actDash = vr::k_ulInvalidActionHandle;
+bool g_actionsReady = false;
+
 // HmdMatrix34_t is row-major with the translation in the last column; the
 // output is a column-major 4x4 as OpenGL wants it.
 void mat34_to_mat4(const vr::HmdMatrix34_t &in, float *out) {
@@ -71,11 +82,117 @@ int govr_vr_init(char *err, int errlen) {
 }
 
 void govr_vr_shutdown(void) {
+    g_actionsReady = false;
     g_comp = nullptr;
     if (g_sys != nullptr) {
         vr::VR_Shutdown();
         g_sys = nullptr;
     }
+}
+
+int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
+    if (err != nullptr && errlen > 0) {
+        err[0] = '\0';
+    }
+    if (g_sys == nullptr || manifest_path == nullptr) {
+        return 0;
+    }
+    vr::IVRInput *input = vr::VRInput();
+    if (input == nullptr) {
+        snprintf(err, static_cast<size_t>(errlen), "VRInput unavailable");
+        return 0;
+    }
+    vr::EVRInputError e = input->SetActionManifestPath(manifest_path);
+    if (e != vr::VRInputError_None) {
+        snprintf(err, static_cast<size_t>(errlen), "SetActionManifestPath returned %d", static_cast<int>(e));
+        return 0;
+    }
+    struct {
+        const char *path;
+        vr::VRActionHandle_t *handle;
+        const char *what;
+    } wanted[] = {
+        {"/actions/govr/in/move", &g_actMove, "move"},
+        {"/actions/govr/in/turn", &g_actTurn, "turn"},
+        {"/actions/govr/in/trigger", &g_actTrigger, "trigger"},
+        {"/actions/govr/in/jump", &g_actJump, "jump"},
+        {"/actions/govr/in/dash", &g_actDash, "dash"},
+    };
+    if ((e = input->GetActionSetHandle("/actions/govr", &g_actionSet)) != vr::VRInputError_None) {
+        snprintf(err, static_cast<size_t>(errlen), "GetActionSetHandle returned %d", static_cast<int>(e));
+        return 0;
+    }
+    for (const auto &w : wanted) {
+        if ((e = input->GetActionHandle(w.path, w.handle)) != vr::VRInputError_None) {
+            snprintf(err, static_cast<size_t>(errlen), "GetActionHandle(%s) returned %d", w.what,
+                     static_cast<int>(e));
+            return 0;
+        }
+    }
+    g_actionsReady = true;
+    return 1;
+}
+
+int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, int *jump, int *dash) {
+    if (move_x != nullptr) {
+        *move_x = 0.0f;
+    }
+    if (move_y != nullptr) {
+        *move_y = 0.0f;
+    }
+    if (turn_x != nullptr) {
+        *turn_x = 0.0f;
+    }
+    if (trigger != nullptr) {
+        *trigger = 0.0f;
+    }
+    if (jump != nullptr) {
+        *jump = 0;
+    }
+    if (dash != nullptr) {
+        *dash = 0;
+    }
+    if (!g_actionsReady || move_x == nullptr || move_y == nullptr || turn_x == nullptr ||
+        trigger == nullptr || jump == nullptr || dash == nullptr) {
+        return 0;
+    }
+    vr::IVRInput *input = vr::VRInput();
+    if (input == nullptr) {
+        return 0;
+    }
+    vr::VRActiveActionSet_t set = {};
+    set.ulActionSet = g_actionSet;
+    set.ulRestrictedToDevice = vr::k_ulInvalidInputValueHandle;
+    if (input->UpdateActionState(&set, sizeof(set), 1) != vr::VRInputError_None) {
+        return 0;
+    }
+
+    vr::InputAnalogActionData_t analog = {};
+    vr::InputDigitalActionData_t digital = {};
+    const auto handle = vr::k_ulInvalidInputValueHandle;
+
+    if (input->GetAnalogActionData(g_actMove, &analog, sizeof(analog), handle) == vr::VRInputError_None &&
+        analog.bActive) {
+        *move_x = analog.x;
+        *move_y = analog.y;
+    }
+    if (input->GetAnalogActionData(g_actTurn, &analog, sizeof(analog), handle) == vr::VRInputError_None &&
+        analog.bActive) {
+        *turn_x = analog.x;
+    }
+    if (input->GetAnalogActionData(g_actTrigger, &analog, sizeof(analog), handle) == vr::VRInputError_None &&
+        analog.bActive) {
+        *trigger = analog.x;
+    }
+    if (input->GetDigitalActionData(g_actJump, &digital, sizeof(digital), handle) == vr::VRInputError_None &&
+        digital.bActive) {
+        *jump = digital.bState ? 1 : 0;
+    }
+    if (input->GetDigitalActionData(g_actDash, &digital, sizeof(digital), handle) == vr::VRInputError_None &&
+        digital.bActive) {
+        *dash = digital.bState ? 1 : 0;
+    }
+    return 1;
 }
 
 void govr_vr_render_size(int *w, int *h) {

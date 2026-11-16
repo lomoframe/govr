@@ -13,6 +13,15 @@ int govr_vr_present(void);
 int govr_vr_init(char *err, int errlen);
 void govr_vr_shutdown(void);
 
+/* Loads the SteamVR action manifest that binds app actions to buttons the
+ * legacy button enum does not expose (the right-hand X). Returns 1 on success
+ * and leaves a reason in err otherwise. */
+int govr_vr_init_actions(const char *manifest_path, char *err, int errlen);
+/* Reads the action set: stick/turn axes, trigger pull and the jump/dash
+ * buttons. Returns 1 when actions are live, 0 when the app should fall back to
+ * legacy controller state. */
+int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, int *jump, int *dash);
+
 void govr_vr_render_size(int *w, int *h);
 
 /* Column-major 4x4 matrices, directly usable by OpenGL. */
