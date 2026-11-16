@@ -50,6 +50,8 @@ const (
 	DynamicDraw = uint32(0x88E8) // GL_DYNAMIC_DRAW
 
 	Framebuffer      = uint32(C.GL_FRAMEBUFFER)
+	ReadFramebuffer  = uint32(0x8CA8) // GL_READ_FRAMEBUFFER
+	DrawFramebuffer  = uint32(0x8CA9) // GL_DRAW_FRAMEBUFFER
 	Renderbuffer     = uint32(C.GL_RENDERBUFFER)
 	ColorAttachment0 = uint32(C.GL_COLOR_ATTACHMENT0)
 	DepthAttachment  = uint32(C.GL_DEPTH_ATTACHMENT)
@@ -207,14 +209,22 @@ func TexParamI(target, pname uint32, v int32) {
 }
 func ActiveTexture(unit uint32) { C.govr_active_texture(C.uint(unit)) }
 
-// RenderTarget is an offscreen color+depth framebuffer used for eye textures.
+// RenderTarget is an offscreen framebuffer used for eye textures. With
+// samples > 1 the scene is drawn into a multisampled framebuffer and Resolve
+// blits it into the single-sample texture that goes to the compositor.
 type RenderTarget struct {
-	FBO, Tex, RBO uint32
-	W, H          int32
+	FBO, Tex, RBO uint32 // resolved texture, its framebuffer and depth
+	W, H, Samples int32
+	draw          uint32 // multisampled draw target; FBO when Samples <= 1
 }
 
-func NewRenderTarget(w, h int32) (*RenderTarget, error) {
-	rt := &RenderTarget{W: w, H: h}
+// NewRenderTarget builds a colour+depth target. samples is the MSAA sample
+// count; 0 or 1 means no multisampling.
+func NewRenderTarget(w, h, samples int32) (*RenderTarget, error) {
+	if samples < 0 {
+		samples = 0
+	}
+	rt := &RenderTarget{W: w, H: h, Samples: samples}
 	rt.FBO = GenFramebuffer()
 	rt.Tex = GenTexture()
 	rt.RBO = GenRenderbuffer()
@@ -239,10 +249,45 @@ func NewRenderTarget(w, h int32) (*RenderTarget, error) {
 	if status != FramebufferOK {
 		return nil, fmt.Errorf("framebuffer incomplete (status 0x%x)", status)
 	}
+
+	rt.draw = rt.FBO
+	if samples > 1 {
+		rt.draw = GenFramebuffer()
+		color, depth := GenRenderbuffer(), GenRenderbuffer()
+		BindRenderbuffer(color)
+		RenderbufferStorageMS(RGBA8, w, h, samples)
+		BindRenderbuffer(depth)
+		RenderbufferStorageMS(DepthComponent24, w, h, samples)
+		BindRenderbuffer(0)
+
+		BindFramebuffer(rt.draw)
+		C.govr_fbo_rbo(C.uint(Framebuffer), C.uint(ColorAttachment0), C.uint(Renderbuffer), C.uint(color))
+		C.govr_fbo_rbo(C.uint(Framebuffer), C.uint(DepthAttachment), C.uint(Renderbuffer), C.uint(depth))
+		status = uint32(C.govr_check_fbo(C.uint(Framebuffer)))
+		BindFramebuffer(0)
+		if status != FramebufferOK {
+			return nil, fmt.Errorf("multisample framebuffer incomplete (status 0x%x)", status)
+		}
+	}
 	return rt, nil
 }
 
-func (rt *RenderTarget) Bind()   { BindFramebuffer(rt.FBO) }
+// Bind makes the draw framebuffer current: the multisampled one when MSAA is
+// on, otherwise the texture-backed one.
+func (rt *RenderTarget) Bind() { BindFramebuffer(rt.draw) }
+
+// Resolve copies the multisampled buffer into the submitted texture. It is a
+// no-op without MSAA.
+func (rt *RenderTarget) Resolve() {
+	if rt.Samples <= 1 {
+		return
+	}
+	BindFramebufferTarget(ReadFramebuffer, rt.draw)
+	BindFramebufferTarget(DrawFramebuffer, rt.FBO)
+	BlitColor(rt.W, rt.H, rt.W, rt.H)
+	BindFramebuffer(0)
+}
+
 func (rt *RenderTarget) Unbind() { BindFramebuffer(0) }
 
 func GenFramebuffer() uint32 {
@@ -251,6 +296,14 @@ func GenFramebuffer() uint32 {
 	return uint32(f)
 }
 func BindFramebuffer(fb uint32) { C.govr_bind_fbo(C.uint(fb)) }
+
+// BindFramebufferTarget binds GL_READ_FRAMEBUFFER / GL_DRAW_FRAMEBUFFER.
+func BindFramebufferTarget(target, fb uint32) {
+	C.govr_bind_fbo_target(C.uint(target), C.uint(fb))
+}
+
+// BlitColor resolves the bound read buffer into the bound draw buffer.
+func BlitColor(sw, sh, dw, dh int32) { C.govr_blit_color(C.int(sw), C.int(sh), C.int(dw), C.int(dh)) }
 
 // CheckFramebuffer reports the completeness of the currently bound framebuffer.
 func CheckFramebuffer() uint32 { return uint32(C.govr_check_fbo(C.uint(Framebuffer))) }
@@ -262,6 +315,11 @@ func GenRenderbuffer() uint32 {
 func BindRenderbuffer(rb uint32) { C.govr_bind_rbo(C.uint(rb)) }
 func RenderbufferStorage(w, h int32) {
 	C.govr_rbo_storage(C.uint(Renderbuffer), C.uint(DepthComponent24), C.int(w), C.int(h))
+}
+
+// RenderbufferStorageMS allocates multisampled storage for the bound buffer.
+func RenderbufferStorageMS(format uint32, w, h, samples int32) {
+	C.govr_rbo_storage_ms(C.uint(Renderbuffer), C.uint(format), C.int(samples), C.int(w), C.int(h))
 }
 
 // ReadPixels copies the bound framebuffer into a tightly packed RGBA buffer.

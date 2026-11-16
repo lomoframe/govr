@@ -96,6 +96,7 @@ func main() {
 	playAnim := flag.Bool("anim", true, "play the model's animation clip")
 	animSpeed := flag.Float64("speed", 1.0, "animation playback speed")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
+	msaa := flag.Int("msaa", 4, "per-eye MSAA samples (0 disables multisampling)")
 	vrDebug := flag.Bool("vr-debug", false, "log controller input and teleport aiming once per second")
 	orbitCam := flag.Bool("orbit", false, "desktop only: use the orbit preview camera instead of following the player")
 	flag.Parse()
@@ -216,13 +217,14 @@ func main() {
 				}
 			}
 			for eye := 0; eye < 2; eye++ {
-				rt, err := gl.NewRenderTarget(ew, eh)
+				rt, err := gl.NewRenderTarget(ew, eh, int32(*msaa))
 				if err != nil {
 					log.Fatalf("eye render target: %v", err)
 				}
 				a.eyes[eye] = rt
 			}
-			log.Printf("VR active: %dx%d per eye (scale %.2f), tracking=standing", ew, eh, *eyeScale)
+			log.Printf("VR active: %dx%d per eye (scale %.2f, msaa %dx), tracking=standing",
+				ew, eh, *eyeScale, *msaa)
 		}
 	} else {
 		log.Printf("desktop preview requested")
@@ -919,12 +921,15 @@ func (a *app) renderEyes() {
 		rt.Bind()
 		gl.Viewport(0, 0, rt.W, rt.H)
 		a.renderer.Draw(view, proj, plc, a.palette, camPos, bg)
-		a.captureEye(eye, rt)
-		gl.Flush()
 		a.renderer.DrawMarker(view, proj, a.markerPos, a.markerValid)
 		if a.fireworks != nil {
 			a.fireworks.Draw(view, proj)
 		}
+		// MSAA targets have to be resolved into the texture the compositor
+		// samples; with -msaa 0 this is a no-op.
+		rt.Resolve()
+		a.captureEye(eye, rt)
+		gl.Flush()
 		rt.Unbind()
 
 		if err := vr.Submit(eye, rt.Tex); err != nil {
@@ -979,6 +984,9 @@ func (a *app) captureEye(eye int, rt *gl.RenderTarget) {
 	if a.eyeShot == "" || a.eyeDone {
 		return
 	}
+	// Read from the resolved single-sample target: glReadPixels is invalid on
+	// a multisampled framebuffer.
+	gl.BindFramebuffer(rt.FBO)
 	gl.PixelStore(gl.PackAlignment, 1)
 	buf := make([]byte, int(rt.W)*int(rt.H)*4)
 	gl.ReadPixels(0, 0, rt.W, rt.H, buf)

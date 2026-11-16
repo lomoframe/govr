@@ -115,6 +115,7 @@ void govr_active_texture(unsigned int unit) { glActiveTexture(unit); }
 
 void govr_gen_fbo(unsigned int *out) { glGenFramebuffers(1, out); }
 void govr_bind_fbo(unsigned int fb) { glBindFramebuffer(GL_FRAMEBUFFER, fb); }
+void govr_bind_fbo_target(unsigned int target, unsigned int fb) { glBindFramebuffer(target, fb); }
 void govr_fbo_texture_2d(unsigned int target, unsigned int attachment, unsigned int textarget,
                          unsigned int tex) {
     glFramebufferTexture2D(target, attachment, textarget, tex, 0);
@@ -124,10 +125,19 @@ void govr_bind_rbo(unsigned int rb) { glBindRenderbuffer(GL_RENDERBUFFER, rb); }
 void govr_rbo_storage(unsigned int target, unsigned int format, int w, int h) {
     glRenderbufferStorage(target, format, w, h);
 }
+void govr_rbo_storage_ms(unsigned int target, unsigned int format, int samples, int w, int h) {
+    glRenderbufferStorageMultisample(target, samples, format, w, h);
+}
 void govr_fbo_rbo(unsigned int target, unsigned int attachment, unsigned int rbtarget, unsigned int rb) {
     glFramebufferRenderbuffer(target, attachment, rbtarget, rb);
 }
 int govr_check_fbo(unsigned int target) { return (int)glCheckFramebufferStatus(target); }
+
+// govr_blit_color resolves the whole read buffer into the draw buffer; the
+// caller binds GL_READ_FRAMEBUFFER / GL_DRAW_FRAMEBUFFER beforehand.
+void govr_blit_color(int sw, int sh, int dw, int dh) {
+    glBlitFramebuffer(0, 0, sw, sh, 0, 0, dw, dh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+}
 
 void govr_read_pixels(int x, int y, int w, int h, unsigned int format, unsigned int type, void *out) {
     glReadPixels(x, y, w, h, format, type, out);

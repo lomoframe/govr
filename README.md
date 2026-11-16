@@ -6,7 +6,7 @@ Go 写的 SteamVR demo：把 glTF 人体模型渲染进 VR，可走近观察；�
 
 ## 特性
 
-- **真 VR 渲染**：通过 OpenVR（`libopenvr_api.so`）每眼渲染到独立 OpenGL 纹理，`WaitGetPoses` 取位姿后用 `IVRCompositor::Submit` 提交，追踪空间为 `Standing`。
+- **真 VR 渲染**：通过 OpenVR（`libopenvr_api.so`）每眼渲染到独立 OpenGL 纹理，`WaitGetPoses` 取位姿后用 `IVRCompositor::Submit` 提交，追踪空间为 `Standing`；眼纹理带 4x MSAA（多重采样 FBO → blit 解析，`-msaa` 可调）。
 - **程序化广场场景**：白金石材广场、垛口城墙、四座蓝顶塔楼、中央喷泉、蓝色旗帜与灯柱，配渐变天空与太阳光；全部是代码生成的几何，不依赖任何第三方美术资源（`-scene void` 可切回原来的网格虚空）。
 - **北门天桥关卡**：穿过广场北门后是一条断裂石桥与六块悬空石板，按手柄 A / 桌面 Space 起跳，掉下去会回到桥头；落到终点金盘上会持续放烟花。
 - **第二关蹦床天梯**：看完第一关烟花后自动传送到更北面的蹦床关卡——石台起点、六块逐级升高的青色蹦床和一座高空金盘，踩上蹦床自动弹起（约 4.4 米），空中用摇杆控制方向。
@@ -50,6 +50,7 @@ make shot               # 渲染 40 帧并写出 docs/overview.png
 | `-screenshot` | 空 | 渲染若干帧后写 PNG 并退出 |
 | `-eye-shot` | 空 | 把首帧的左右眼纹理写成 `<prefix>-eye0.png` / `-eye1.png`，用于无头盔时检查 VR 画面 |
 | `-eye-scale` | `1.0` | 眼纹理相对 SteamVR 推荐分辨率的缩放（无线串流掉帧/崩溃时可降到 0.6–0.75） |
+| `-msaa` | `4` | 每眼 MSAA 采样数（`0` 关闭）；眼纹理用多重采样 FBO 渲染后 blit 解析，桌面的 `glfw.Samples` 不会作用到 VR 纹理 |
 | `-vr-debug` | `false` | 每秒打印手柄原始输入与传送瞄准射线，排查输入问题用 |
 | `-orbit` | `false` | 桌面模式回到环绕预览相机（不跟随玩家）；`make shot` 用它生成总览图 |
 | `-frames` | `40` | 截图前渲染的帧数 |

@@ -51,12 +51,15 @@ void govr_active_texture(unsigned int unit);
 
 void govr_gen_fbo(unsigned int *out);
 void govr_bind_fbo(unsigned int fb);
+void govr_bind_fbo_target(unsigned int target, unsigned int fb);
 void govr_fbo_texture_2d(unsigned int target, unsigned int attachment, unsigned int textarget, unsigned int tex);
 void govr_gen_rbo(unsigned int *out);
 void govr_bind_rbo(unsigned int rb);
 void govr_rbo_storage(unsigned int target, unsigned int format, int w, int h);
+void govr_rbo_storage_ms(unsigned int target, unsigned int format, int samples, int w, int h);
 void govr_fbo_rbo(unsigned int target, unsigned int attachment, unsigned int rbtarget, unsigned int rb);
 int govr_check_fbo(unsigned int target);
+void govr_blit_color(int sw, int sh, int dw, int dh);
 
 void govr_read_pixels(int x, int y, int w, int h, unsigned int format, unsigned int type, void *out);
 void govr_depth_mask(unsigned char on);
