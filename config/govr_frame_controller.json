@@ -55,15 +55,6 @@
                },
                "mode": "button",
                "path": "/user/hand/right/input/x"
-            },
-            {
-               "inputs": {
-                  "click": {
-                     "output": "/actions/govr/in/glide"
-                  }
-               },
-               "mode": "button",
-               "path": "/user/hand/right/input/b"
             }
          ]
       }

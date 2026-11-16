@@ -56,7 +56,6 @@ type Actions struct {
 	TurnX        float32
 	Trigger      float32
 	Jump, Dash   bool
-	Glide        bool
 }
 
 // ReadActions samples the action set. ok is false when the manifest is not
@@ -64,8 +63,8 @@ type Actions struct {
 // Controller().
 func ReadActions() (Actions, bool) {
 	var moveX, moveY, turnX, trigger C.float
-	var jump, dash, glide C.int
-	if C.govr_vr_actions(&moveX, &moveY, &turnX, &trigger, &jump, &dash, &glide) != 1 {
+	var jump, dash C.int
+	if C.govr_vr_actions(&moveX, &moveY, &turnX, &trigger, &jump, &dash) != 1 {
 		return Actions{}, false
 	}
 	return Actions{
@@ -75,7 +74,6 @@ func ReadActions() (Actions, bool) {
 		Trigger: float32(trigger),
 		Jump:    jump != 0,
 		Dash:    dash != 0,
-		Glide:   glide != 0,
 	}, true
 }
 

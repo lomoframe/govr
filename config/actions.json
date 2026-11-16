@@ -24,11 +24,6 @@
          "name": "/actions/govr/in/dash",
          "requirement": "mandatory",
          "type": "boolean"
-      },
-      {
-         "name": "/actions/govr/in/glide",
-         "requirement": "mandatory",
-         "type": "boolean"
       }
    ],
    "action_sets": [
@@ -73,11 +68,6 @@
          "language_tag": "en_US",
          "string": "/actions/govr",
          "localized_string": "govr"
-      },
-      {
-         "language_tag": "en_US",
-         "string": "/actions/govr/in/glide",
-         "localized_string": "Glide"
       }
    ]
 }

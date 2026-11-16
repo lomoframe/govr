@@ -692,8 +692,8 @@ func (a *app) debugControllers() {
 	log.Printf("dbg controllers left=%v(%d) right=%v(%d)", lok, ldev, rok, rdev)
 
 	if act, ok := vr.ReadActions(); ok {
-		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v glide=%v",
-			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash, act.Glide)
+		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v",
+			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash)
 	} else {
 		// Legacy fallback is in use; the raw button bits are the useful detail.
 		for _, hand := range []int{vr.LeftHand, vr.RightHand} {
