@@ -1,6 +1,10 @@
 #ifndef GOVR_GLSHIM_H
 #define GOVR_GLSHIM_H
 
+// GLEW includes <GL/glu.h> unless this is set. Nothing here calls GLU, and the
+// header is missing from many cross sysroots.
+#define GLEW_NO_GLU
+
 #include <GL/glew.h>
 
 #ifdef __cplusplus

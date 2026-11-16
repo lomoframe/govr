@@ -13,7 +13,6 @@ import (
 	"log"
 	"math"
 	"os"
-	"path/filepath"
 	"runtime"
 
 	"github.com/go-gl/glfw/v3.3/glfw"
@@ -97,6 +96,16 @@ type app struct {
 	dbgYawStart  float32
 }
 
+// defaultWindowMSAA keeps the desktop window antialiased, except on arm64:
+// Steam Frame's GLX runs through zink, where swapping a multisampled default
+// framebuffer segfaults inside the driver.
+func defaultWindowMSAA() int {
+	if runtime.GOARCH == "arm64" {
+		return 0
+	}
+	return 4
+}
+
 func main() {
 	runtime.LockOSThread()
 
@@ -110,6 +119,7 @@ func main() {
 	startLevel := flag.Int("level", 1, "start on this course (1-6), skipping the earlier ones")
 	eyeScale := flag.Float64("eye-scale", 1.0, "per-eye texture scale relative to SteamVR's recommendation")
 	msaa := flag.Int("msaa", 4, "per-eye MSAA samples (0 disables multisampling)")
+	winMSAA := flag.Int("win-msaa", defaultWindowMSAA(), "window framebuffer MSAA samples (0 disables)")
 	vrDebug := flag.Bool("vr-debug", false, "log controller input and teleport aiming once per second")
 	orbitCam := flag.Bool("orbit", false, "desktop only: use the orbit preview camera instead of following the player")
 	flag.Parse()
@@ -125,7 +135,7 @@ func main() {
 	glfw.WindowHint(glfw.ContextVersionMinor, 1)
 	glfw.WindowHint(glfw.OpenGLProfile, glfw.OpenGLCoreProfile)
 	glfw.WindowHint(glfw.Resizable, glfw.True)
-	glfw.WindowHint(glfw.Samples, 4)
+	glfw.WindowHint(glfw.Samples, *winMSAA)
 
 	win, err := glfw.CreateWindow(*width, *height, "govr — sky courses in SteamVR", nil, nil)
 	if err != nil {
@@ -220,8 +230,8 @@ func main() {
 			// The right-hand X has no legacy button bit; the action manifest
 			// binds it (and only it) to the dash action. SteamVR wants an
 			// absolute manifest path.
-			if manifest, err := filepath.Abs("config/actions.json"); err != nil {
-				log.Printf("dash action manifest path: %v (dash falls back to grip)", err)
+			if manifest, err := unpackActions(); err != nil {
+				log.Printf("dash action manifest: %v (dash falls back to grip)", err)
 			} else if err := vr.InitActions(manifest); err != nil {
 				log.Printf("dash action manifest: %v (dash falls back to grip)", err)
 			} else {

@@ -11,11 +11,15 @@ import (
 // Their text is rasterised at startup with FreeType from a system CJK face and
 // then turned into flat quads, so no font or texture asset ships with the game.
 
-// signFontPaths are tried in order; the first face that opens is used.
+// signFontPaths are the system fallbacks, used when the bundled subset cannot
+// be unpacked (for example if /tmp is read-only).
 var signFontPaths = []string{
 	"/usr/share/fonts/adobe-source-han-sans/SourceHanSansCN-Regular.otf",
 	"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
 }
+
+// signFontLogged keeps the "which face" log to a single line.
+var signFontLogged bool
 
 const signFontPx = 24
 
@@ -72,17 +76,37 @@ func addSign(rock, glow *builder, cx, baseY, cz, yaw float32, lines []string) {
 	}
 }
 
-// renderSignLine rasterises one line with the first usable system CJK face.
+// renderSignLine rasterises one line: the bundled subset first, then the
+// system CJK faces if it cannot be unpacked.
 func renderSignLine(text string) (font.Line, error) {
 	var lastErr error
-	for _, path := range signFontPaths {
-		line, err := font.RenderLine(path, text, signFontPx)
-		if err == nil {
+	if path, err := font.Embedded(); err == nil {
+		if line, err := renderWith(path, text); err == nil {
 			return line, nil
+		} else {
+			lastErr = err
 		}
+	} else {
 		lastErr = err
 	}
+	for _, path := range signFontPaths {
+		if line, err := renderWith(path, text); err == nil {
+			return line, nil
+		} else {
+			lastErr = err
+		}
+	}
 	return font.Line{}, lastErr
+}
+
+// renderWith rasterises with one face and logs the choice once.
+func renderWith(path, text string) (font.Line, error) {
+	line, err := font.RenderLine(path, text, signFontPx)
+	if err == nil && !signFontLogged {
+		signFontLogged = true
+		log.Printf("sign font: %s", path)
+	}
+	return line, err
 }
 
 // emitSignLine turns a coverage mask into merged quads: every horizontal run of

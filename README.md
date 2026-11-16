@@ -27,7 +27,7 @@ Go 写的 SteamVR 小游戏：广场出发，穿过六段各有机制的空中�
   - Arch: `openvr` 包，头文件在 `/usr/include/openvr/`
 - `libGLEW`、`libGL`、`libglfw`（Go 绑定自带 GLFW 源码，仍需 X11 开发库）
 - `libopenal` + `AL/al.h`（音效；打不开设备时自动静音运行）
-- `libfreetype` + 一款中文字体（提示牌文字；默认用 `SourceHanSansCN-Regular.otf`，找不到时退回 `NotoSansCJK-Regular.ttc`）
+- `libfreetype`（提示牌文字用；中文字体已内置——见下方「单一可执行文件」）
 - 运行期：SteamVR（Linux 下为 XWayland 上的 X11 程序）
 
 ```bash
@@ -44,7 +44,45 @@ go build -o bin/govr ./cmd/govr
 ./bin/govr -desktop     # 强制桌面预览
 make desktop            # 同上
 make shot               # 渲染 40 帧并写出 docs/overview.png
+make frame              # Steam Frame（ARM64 SteamOS）交叉编译
 ```
+
+**单一可执行文件。** `go build` 出来的 `bin/govr` 就是完整游戏：SteamVR 的 action manifest 与手柄绑定用 `go:embed` 内嵌进二进制（`config/embed.go`），启动时解包到临时目录再交给 `SetActionManifestPath`（该 API 要求磁盘上的绝对路径）；提示牌用的中文字体同样内置（`internal/font/SourceHanSansCN-Signs.otf`，思源黑体的 14 KB 子集，只含招牌用到的字，OFL-1.1，见同目录许可说明）。因此运行时不需要任何配套文件，拷一个二进制就能跑。
+
+改了招牌文案后要重新生成字体子集（需要 `python3-fonttools`）：
+
+```bash
+make font
+```
+
+`make frame` 走交叉编译，产出 `bin/govr-frame`（ELF aarch64，约 2.7 MB）。Arch 主机上的做法：
+
+**工具链**：`sudo pacman -S --needed aarch64-linux-gnu-gcc`，装好后有 `aarch64-linux-gnu-gcc` / `g++`，glibc 头文件与 `libstdc++.so` 随包提供。
+
+**ARM64 用户空间 sysroot**（Arch 官方仓库没有 ARM64 包，用 Arch Linux ARM 的包解到用户目录，不需要 root）：
+
+- 需要 `glew`、`libglvnd`（`GL/*.h` 在这里，`mesa` 不必装——GL 头文件已由 libglvnd 提供，运行时用设备上的）、`openal`、`freetype2`（连同 `libpng`、`brotli`、`bzip2`、`zlib`、`expat`），以及 GLFW 后端链接的 `xorgproto`、`libx11`、`libxrandr`、`libxinerama`、`libxcursor`、`libxi`、`libxext`、`libxxf86vm`（带 `libxcb`、`libxau`、`libxdmcp` 传递依赖）。
+- 从 `http://mirror.archlinuxarm.org/aarch64/extra/`（少数在 `core/`）下载对应的 `.pkg.tar.xz`，逐个 `tar -xf <包> -C ~/.local/aarch64-sysroot`。`zlib` 的文件名带 epoch 冒号，要加 `--force-local`，否则 tar 会当成远程主机。
+- `libopenvr_api.so` 需要自己编（ALARM 没有这个包），用与 `internal/vr` 头文件相同版本的 OpenVR SDK：
+
+```bash
+git clone --depth 1 --branch v2.15.6 https://github.com/ValveSoftware/openvr ~/.cache/openvr
+cd ~/.cache/openvr
+aarch64-linux-gnu-g++ -shared -fPIC -O2 -std=c++17 -DPOSIX -DLINUX -DLINUX64 -DVRCORE_NO_PLATFORM \
+  -Iheaders -Isrc -Isrc/vrcore -o libopenvr_api.so \
+  src/openvr_api_public.cpp src/jsoncpp.cpp src/vrcore/*.cpp -ldl -lpthread
+cp libopenvr_api.so ~/.local/aarch64-sysroot/usr/lib/
+cp headers/openvr.h headers/openvr_capi.h headers/openvr_driver.h \
+  ~/.local/aarch64-sysroot/usr/include/openvr/   # 目录要先建好
+```
+
+**构建**：`make frame` 会调 `scripts/frame-env.sh` 指到 `$(SYS_ARM64)`（默认 `~/.local/aarch64-sysroot`，换位置就 `make frame SYS_ARM64=/path`）。这个脚本设置 `CGO_CFLAGS` / `CGO_CXXFLAGS` / `CGO_LDFLAGS` / `PKG_CONFIG_SYSROOT_DIR`，并给二进制加 `$ORIGIN` 的 RUNPATH。其中 `-Wl,--allow-shlib-undefined` 是给 SDK 版 `libopenvr_api.so` 留的：它把 `vr::CleanupInternalInterfaces` 留给 SteamVR 运行时提供。
+
+**拷到设备**：把 `bin/govr-frame` 和 sysroot 里的 `usr/lib/libopenvr_api.so` 放进同一个目录——RUNPATH 是 `$ORIGIN`，这样不用设 `LD_LIBRARY_PATH`。二进制的 glibc 符号上限是 `GLIBC_2.38`，SteamOS 满足。
+
+注意：已在 Steam Frame 真机上跑通（该机 GLX 是 zink on Turnip/Adreno，`glxinfo` 显示 `zink Vulkan 1.4(Turnip Adreno)`），VR 以 1728×1728/眼、4x MSAA 正常提交。真机上唯一踩到的坑是桌面窗口的默认帧缓冲 MSAA：ARM64 上默认关掉（`-win-msaa 0`），否则 `glfwSwapBuffers` 会在驱动里 SIGSEGV。
+
+Steam Frame（SteamOS）上的运行前提：SteamVR 提供 `libopenvr_api.so` 与 compositor；本程序是 X11 + OpenGL 应用，通过 XWayland 运行；系统需有 `libGL`、`libGLEW`、`libopenal`、`libfreetype`（提示牌的字体已内置，无需系统装中文字体）。
 
 参数：
 
@@ -56,6 +94,7 @@ make shot               # 渲染 40 帧并写出 docs/overview.png
 | `-eye-shot` | 空 | 把首帧的左右眼纹理写成 `<prefix>-eye0.png` / `-eye1.png`，用于无头盔时检查 VR 画面 |
 | `-eye-scale` | `1.0` | 眼纹理相对 SteamVR 推荐分辨率的缩放（无线串流掉帧/崩溃时可降到 0.6–0.75） |
 | `-msaa` | `4` | 每眼 MSAA 采样数（`0` 关闭）；眼纹理用多重采样 FBO 渲染后 blit 解析，桌面的 `glfw.Samples` 不会作用到 VR 纹理 |
+| `-win-msaa` | `4`（arm64 上 `0`） | 桌面窗口默认帧缓冲的 MSAA 采样数（`0` 关闭）。Steam Frame 的 GLX 走 zink，默认帧缓冲带 MSAA 时会在 `SwapBuffers` 里崩（SIGSEGV），所以 arm64 默认关掉 |
 | `-vr-debug` | `false` | 每秒打印手柄原始输入与传送瞄准射线，排查输入问题用 |
 | `-orbit` | `false` | 桌面模式回到环绕预览相机（不跟随玩家）；`make shot` 用它生成总览图 |
 | `-frames` | `40` | 截图前渲染的帧数 |
