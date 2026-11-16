@@ -48,59 +48,51 @@ type app struct {
 	dt       float32
 
 	// The model is fixed in the world; locomotion moves the player rig.
-	rigPos     mgl32.Vec3
-	rigYaw     float32
-	rigY       float32
-	vy         float32
-	grounded   bool
-	turnArmed  bool
-	jumpHeld   bool
-	viewPitch  float32
-	orbit      bool
-	platforms  []scene.Platform
-	fireworks  *gfx.Fireworks
-	cleared    [7]bool
-	warpAt     float64
-	warpLevel  int
-	respawnPos mgl32.Vec3
-	respawnY   float32
-	// fellT counts down once the rig is standing on the valley floor; when it
-	// reaches zero the player goes back to the start of the current course.
-	fellT        float32
-	airJumps     int
-	dashT        float32
-	dashCd       float32
-	dashDir      mgl32.Vec3
-	carryVel     mgl32.Vec3
-	carryDrag    float32
-	glideVel     mgl32.Vec3
-	glideHeld    bool
-	glideOn      bool
-	course       int
-	rings        []scene.Ring
-	ringsHit     int
-	prevZ        float32
-	inputDir     mgl32.Vec3
-	lastBoom     int
-	windGain     float32
-	windPitch    float32
-	showGoal     scene.Platform
-	showUntil    float64
-	goalNeon     scene.Platform
-	onGoal       bool
-	animals      []animal
-	rng          *rand.Rand
-	dashHeld     bool
-	teleportHeld bool
-	markerPos    mgl32.Vec3
-	markerValid  bool
-	aimDownDeg   float32
-	aimDist      float32
-	vrDebug      bool
-	lastDebug    float64
-	dbgStick     [2]float32
-	dbgMove      mgl32.Vec3
-	dbgYawStart  float32
+	rigPos      mgl32.Vec3
+	rigYaw      float32
+	rigY        float32
+	vy          float32
+	grounded    bool
+	turnArmed   bool
+	jumpHeld    bool
+	viewPitch   float32
+	orbit       bool
+	platforms   []scene.Platform
+	fireworks   *gfx.Fireworks
+	cleared     [7]bool
+	warpAt      float64
+	warpLevel   int
+	respawnPos  mgl32.Vec3
+	respawnY    float32
+	airJumps    int
+	dashT       float32
+	dashCd      float32
+	dashDir     mgl32.Vec3
+	carryVel    mgl32.Vec3
+	carryDrag   float32
+	glideVel    mgl32.Vec3
+	glideHeld   bool
+	glideOn     bool
+	course      int
+	rings       []scene.Ring
+	ringsHit    int
+	prevZ       float32
+	inputDir    mgl32.Vec3
+	lastBoom    int
+	windGain    float32
+	windPitch   float32
+	showGoal    scene.Platform
+	showUntil   float64
+	goalNeon    scene.Platform
+	onGoal      bool
+	animals     []animal
+	rng         *rand.Rand
+	dashHeld    bool
+	vrDebug     bool
+	lastDebug   float64
+	dbgStick    [2]float32
+	dbgMove     mgl32.Vec3
+	dbgYawStart float32
 }
 
 // defaultWindowMSAA keeps the desktop window antialiased, except on arm64:
@@ -500,6 +492,7 @@ type animal struct {
 	pos     mgl32.Vec3
 	yaw     float32
 	speed   float32
+	hop     bool    // rabbits bound instead of walking
 	head    float32 // nose-down pitch, 0 level and ~0.85 grazing
 	grazing bool
 	timer   float32
@@ -522,7 +515,12 @@ func (a *app) spawnAnimals() {
 		log.Printf("squirrel mesh: %v", err)
 		return
 	}
-	scatter := func(mesh, count int, margin, speed float32) {
+	rabbit, err := a.renderer.AddCritter(scene.RabbitMesh())
+	if err != nil {
+		log.Printf("rabbit mesh: %v", err)
+		return
+	}
+	scatter := func(mesh, count int, margin, speed float32, hop bool) {
 		for placed := 0; placed < count; {
 			x := (a.rng.Float32()*2 - 1) * 140
 			z := (a.rng.Float32()*2 - 1) * 140
@@ -535,14 +533,16 @@ func (a *app) spawnAnimals() {
 				pos:     mgl32.Vec3{x, top, z},
 				yaw:     a.rng.Float32() * 2 * math.Pi,
 				speed:   speed,
+				hop:     hop,
 				grazing: true,
 				timer:   1 + a.rng.Float32()*4,
 			})
 			placed++
 		}
 	}
-	scatter(sheep, 16, 5, 0.55)
-	scatter(squirrel, 10, 3, 1.6)
+	scatter(sheep, 16, 5, 0.55, false)
+	scatter(squirrel, 10, 3, 1.6, false)
+	scatter(rabbit, 8, 2, 1.15, true)
 }
 
 // updateAnimals walks the herd: graze for a few seconds, amble to a nearby patch
@@ -609,7 +609,11 @@ func (a *app) pushAnimals() {
 	for _, an := range a.animals {
 		y := an.pos[1]
 		if !an.grazing {
-			y += 0.02 * sinf(an.phase)
+			if an.hop {
+				y += 0.16 * absf(sinf(an.phase*1.6))
+			} else {
+				y += 0.02 * sinf(an.phase)
+			}
 		}
 		draws = append(draws, gfx.CritterDraw{
 			Mesh: an.mesh,
@@ -760,13 +764,13 @@ func (a *app) headYaw() float32 {
 func (a *app) updateFromController(dt float32) {
 	a.debugControllers()
 
-	var moveX, moveY, turnX, trigger float32
+	var moveX, moveY, turnX float32
 	jumpPressed, dashPressed, glideHeld := false, false, false
 	if act, ok := vr.ReadActions(); ok {
 		moveX, moveY = act.MoveX, act.MoveY
-		turnX, trigger = act.TurnX, act.Trigger
+		turnX = act.TurnX
 		jumpPressed, dashPressed = act.Jump, act.Dash
-		glideHeld = act.Glide
+		glideHeld = act.Jump // holding jump glides; B is no longer bound
 	} else {
 		// The manifest did not load (or the action set is inactive): fall back
 		// to legacy controller state, where X is not available at all.
@@ -776,10 +780,6 @@ func (a *app) updateFromController(dt float32) {
 		}
 		if _, st, ok := vr.Controller(vr.RightHand); ok {
 			turnX = st.AxisX
-			trigger = st.TriggerAxis
-			if st.Trigger && trigger < 1 {
-				trigger = 1
-			}
 			jumpPressed = jumpPressed || st.A
 			dashPressed = st.Grip
 		}
@@ -813,35 +813,6 @@ func (a *app) updateFromController(dt float32) {
 		a.turnArmed = false
 	case !a.turnArmed && absf(turnX) < turnOff:
 		a.turnArmed = true
-	}
-
-	if trigger > 0.3 {
-		// Aim while held, move on release.
-		if target, ok := a.aimTarget(); ok {
-			a.markerPos, a.markerValid = target, true
-			if a.vrDebug {
-				log.Printf("dbg aim hit=(%.2f %.2f y=%.2f) trigger=%.2f", target[0], target[2], target[1], trigger)
-			}
-		} else {
-			a.markerValid = false
-			if a.vrDebug {
-				log.Printf("dbg aim miss trigger=%.2f", trigger)
-			}
-		}
-		a.teleportHeld = true
-	} else {
-		if a.teleportHeld && a.markerValid {
-			a.rigPos = mgl32.Vec3{a.markerPos[0], 0, a.markerPos[2]}
-			a.rigY = a.markerPos[1]
-			a.vy = 0
-			a.grounded = true
-			a.airJumps = 1
-			a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
-			log.Printf("teleport down=%.1f° request=%.2fm to (%.2f, %.2f y=%.2f)",
-				a.aimDownDeg, a.aimDist, a.rigPos[0], a.rigPos[2], a.rigY)
-		}
-		a.teleportHeld = false
-		a.markerValid = false
 	}
 
 	if jumpPressed && !a.jumpHeld {
@@ -936,6 +907,11 @@ func (a *app) moveRig(move mgl32.Vec3) {
 // tryJump hops off the ground, or spends the single air jump (the double
 // jump) when the player is already airborne.
 func (a *app) tryJump() {
+	if a.grounded && a.onValleyFloor() {
+		a.respawnAtCourseStart()
+		log.Printf("waved down in the valley — back to the course start")
+		return
+	}
 	if a.grounded {
 		a.vy = jumpSpeed
 		a.grounded = false
@@ -959,6 +935,11 @@ func (a *app) tryJump() {
 // tryDash starts a short forward burst along the current facing. The direction
 // is locked in so turning the head mid-dash does not curve it.
 func (a *app) tryDash() {
+	if a.grounded && a.onValleyFloor() {
+		a.respawnAtCourseStart()
+		log.Printf("waved down in the valley — back to the course start")
+		return
+	}
 	if !a.hasDash() || a.dashT > 0 || a.dashCd > 0 {
 		return
 	}
@@ -1214,15 +1195,11 @@ func (a *app) respawnAtCourseStart() {
 	a.prevZ = a.rigPos[2]
 	a.airJumps = 1
 	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
-	a.fellT = 0
 }
 
 // updatePhysics keeps the rig on the ground, applies gravity while airborne
 // and puts the player back at the start of the current course after a miss.
 func (a *app) updatePhysics(dt float32) {
-	if a.updateFellTimer(dt) {
-		return
-	}
 	a.stepDash(dt)
 	a.checkRings()
 	if a.grounded {
@@ -1287,38 +1264,9 @@ func (a *app) updatePhysics(dt float32) {
 	}
 }
 
-// groundGrace is how long the player may stand on the valley floor before being
-// put back on the course. The landscape is walkable now, so a miss no longer
-// snaps them away instantly — they get a moment to look around first.
-const groundGrace = 3.0
-
 // voidFloor is far below the deepest point of the valley; reaching it means the
 // player left the landscape entirely, so there is nothing to stand on.
 const voidFloor = -120.0
-
-// updateFellTimer counts down once the rig has touched the valley and reports
-// whether the player was just put back on the course start. The clock keeps
-// running through small hops on the grass, so bouncing on the spot cannot stall
-// the reset; only standing on the plaza or a course slab clears it.
-func (a *app) updateFellTimer(dt float32) bool {
-	if a.grounded && !a.onValleyFloor() {
-		a.fellT = 0
-		return false
-	}
-	if a.fellT == 0 && !a.onValleyFloor() {
-		return false // still in the air over the courses, nothing to count yet
-	}
-	if a.fellT == 0 {
-		a.fellT = groundGrace
-	}
-	a.fellT -= dt
-	if a.fellT > 0 {
-		return false
-	}
-	log.Printf("landed in the valley — back to the course start")
-	a.respawnAtCourseStart()
-	return true
-}
 
 // startBounce launches the player off a trampoline deck. It is called wherever
 // the rig touches the ground, so simply walking onto a deck bounces too.
@@ -1409,7 +1357,6 @@ func (a *app) updateWarp() {
 	// Face along the course, whatever way the headset is turned.
 	a.rigYaw = wrapAngle(spawn.yaw - a.headYaw())
 	a.viewPitch = 0
-	a.markerValid, a.teleportHeld = false, false
 	a.respawnPos = a.rigPos
 	a.respawnY = a.rigY
 	log.Printf("level %d: %s at (%.1f, %.1f)", a.warpLevel, spawn.name, a.rigPos[0], a.rigPos[2])
@@ -1467,87 +1414,6 @@ func (a *app) aimDirection(world mgl32.Mat4) mgl32.Vec3 {
 	return best
 }
 
-// aimTarget turns the right controller's pointing direction and the
-// calibrated pitch-to-distance curve into a landing spot. Any walkable surface
-// is fair game: the plaza floor, the bridge or one of the floating slabs.
-func (a *app) aimTarget() (mgl32.Vec3, bool) {
-	dev, _, ok := vr.Controller(vr.RightHand)
-	if !ok {
-		return mgl32.Vec3{}, false
-	}
-	pose, ok := vr.ControllerAim(int(dev))
-	if !ok {
-		// Fall back to the grip pose when the aim pose is not ready yet.
-		if pose, ok = vr.Pose(int(dev)); !ok {
-			return mgl32.Vec3{}, false
-		}
-	}
-	world := a.player().Mul4(pose)
-	dir := a.aimDirection(world)
-
-	// Two-point calibration measured on device, with no 3 m floor:
-	//   85 deg below level -> 0.8 m (steepest, closest)
-	//   59 deg            -> 3 m   (earlier three-sample calibration)
-	//   17.6 deg          -> 11 m  (three samples: 15.9, 15.8, 21.1)
-	const (
-		nearPitch = 85.0
-		nearDist  = 0.8
-		midPitch  = 59.0
-		midDist   = 3.0
-		farPitch  = 17.6
-		farDist   = 11.0
-	)
-	down := clamp(-dir[1], 0, 1)
-	depression := float32(math.Asin(float64(down)))
-	pitchDeg := depression * 180 / math.Pi
-	var dist float32
-	if pitchDeg >= midPitch {
-		t := clamp((pitchDeg-midPitch)/(nearPitch-midPitch), 0, 1)
-		dist = midDist + (nearDist-midDist)*t
-	} else {
-		t := clamp((midPitch-pitchDeg)/(midPitch-farPitch), 0, 1)
-		dist = midDist + (farDist-midDist)*t
-	}
-
-	horizontal := mgl32.Vec3{dir[0], 0, dir[2]}
-	if horizontal.Len() < 0.2 {
-		if head, ok := vr.Pose(0); ok {
-			hw := a.player().Mul4(head)
-			horizontal = hw.Mul4x1(mgl32.Vec4{0, 0, -1, 0}).Vec3()
-		}
-	}
-	horizontal[1] = 0
-	if horizontal.Len() < 0.01 {
-		horizontal = mgl32.Vec3{0, 0, -1}
-	}
-	horizontal = horizontal.Normalize()
-
-	target := mgl32.Vec3{
-		a.rigPos[0] + horizontal[0]*dist,
-		0,
-		a.rigPos[2] + horizontal[2]*dist,
-	}
-	// Land on whatever surface is under the aimed point (the plaza floor, the
-	// bridge or a slab top). Aiming into the void has no landing spot.
-	top, ok := a.groundAt(target[0], target[2], math.MaxFloat32)
-	if !ok {
-		if a.vrDebug {
-			log.Printf("dbg aim down=%.0f° dist=%.2f target=(%.2f %.2f) → void",
-				depression*180/math.Pi, dist, target[0], target[2])
-		}
-		return mgl32.Vec3{}, false
-	}
-	target[1] = top
-
-	a.aimDownDeg = depression * 180 / math.Pi
-	a.aimDist = dist
-	if a.vrDebug {
-		log.Printf("dbg aim dir=(%.2f %.2f %.2f) down=%.0f° dist=%.2f target=(%.2f %.2f y=%.2f)",
-			dir[0], dir[1], dir[2], depression*180/math.Pi, dist, target[0], target[2], top)
-	}
-	return target, true
-}
-
 // player is the rig transform applied to the tracked head pose.
 func (a *app) player() mgl32.Mat4 {
 	return mgl32.Translate3D(a.rigPos[0], a.rigY, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
@@ -1585,7 +1451,6 @@ func (a *app) renderEyes() {
 		if a.onGoal {
 			a.renderer.DrawGoalNeon(view, proj, a.goalNeon, camPos, a.neonPulse())
 		}
-		a.renderer.DrawMarker(view, proj, a.markerPos, a.markerValid)
 		if a.fireworks != nil {
 			a.fireworks.Draw(view, proj)
 		}

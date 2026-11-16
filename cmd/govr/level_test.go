@@ -195,10 +195,10 @@ func TestLandingSurfaces(t *testing.T) {
 	}
 }
 
-// TestFallLandsOnTheValleyThenRespawns drops the rig off the bridge and checks
-// the rule for the now-walkable landscape: it lands on the grass, is left there
-// for about three seconds, and only then goes back to the course start.
-func TestFallLandsOnTheValleyThenRespawns(t *testing.T) {
+// TestFallLandsThenJumpReturns drops the rig off the bridge and checks the rule
+// for the now-walkable landscape: it lands on the grass and stays there — no
+// timer — until the player presses jump, which puts them back on the course.
+func TestFallLandsThenJumpReturns(t *testing.T) {
 	a := testApp()
 	a.rigPos = mgl32.Vec3{0, 0, -40}
 	a.grounded = false
@@ -214,34 +214,27 @@ func TestFallLandsOnTheValleyThenRespawns(t *testing.T) {
 	if !ok || absf(a.rigY-top) > 0.3 {
 		t.Fatalf("landed at y=%.2f, want the valley floor %.2f", a.rigY, top)
 	}
-	if a.rigPos[2] == scene.RespawnZ {
-		t.Fatal("respawned instantly; the player should get a moment on the ground")
-	}
 
-	// Two and a half seconds later the player must still be standing there.
-	for i := 0; i < int(2.5*120); i++ {
+	// Nothing happens on its own, however long the player stands there.
+	for i := 0; i < 120*10; i++ {
 		a.updatePhysics(dt)
 	}
 	if a.rigPos[2] == scene.RespawnZ {
-		t.Fatalf("respawned after %.1fs, want %.1fs", 2.5, float64(groundGrace))
+		t.Fatal("respawned without a key press")
 	}
 
-	// Another second is enough to trigger the reset.
-	for i := 0; i < 120; i++ {
-		a.updatePhysics(dt)
-	}
+	// Pressing jump is the way back.
+	a.tryJump()
 	if !a.grounded || a.rigY != 0 {
-		t.Fatalf("after the grace period: grounded=%v y=%.2f", a.grounded, a.rigY)
+		t.Fatalf("after jumping on the grass: grounded=%v y=%.2f", a.grounded, a.rigY)
 	}
 	if a.rigPos[2] != scene.RespawnZ {
 		t.Fatalf("respawn z=%.2f, want %.2f", a.rigPos[2], scene.RespawnZ)
 	}
 }
 
-// TestHoppingOnTheGrassDoesNotStallTheReset makes sure the three-second clock
-// keeps running through small hops, so bouncing on the spot cannot postpone the
-// trip back to the course.
-func TestHoppingOnTheGrassDoesNotStallTheReset(t *testing.T) {
+// TestDashAlsoReturnsFromTheValley covers the second way back: dash on the grass.
+func TestDashAlsoReturnsFromTheValley(t *testing.T) {
 	a := testApp()
 	a.rigPos = mgl32.Vec3{20, 0, -60}
 	a.grounded = false
@@ -253,18 +246,10 @@ func TestHoppingOnTheGrassDoesNotStallTheReset(t *testing.T) {
 	if !a.grounded {
 		t.Fatalf("never landed: y=%.2f", a.rigY)
 	}
-
-	for i := 0; i < 120*5; i++ {
-		if a.grounded {
-			a.vy = jumpSpeed
-			a.grounded = false
-		}
-		a.updatePhysics(dt)
-		if a.rigPos[2] == scene.RespawnZ && a.rigY == 0 {
-			return
-		}
+	a.tryDash()
+	if a.rigPos[2] != scene.RespawnZ || a.rigY != 0 {
+		t.Fatalf("dash on the grass left the rig at (%.1f, y=%.2f)", a.rigPos[2], a.rigY)
 	}
-	t.Fatal("hopping on the grass stalled the reset")
 }
 
 // TestCoursesAreSpreadApart keeps one course's goal well clear of the next

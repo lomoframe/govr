@@ -49,7 +49,7 @@ func glideLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	})
 
 	// A small board beside the pad explains the move this course introduces.
-	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"滑翔", "按住 B"})
+	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"滑翔", "长按跳跃"})
 
 	// --- glide platforms ----------------------------------------------------
 	// Each hop drops 4 m and spans 16-17 m while weaving +/-6 m sideways:

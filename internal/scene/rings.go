@@ -75,7 +75,7 @@ func ringLevel(rock, stoneTrim, goldTrim, glow *builder, rings *[]Ring) []Platfo
 	}
 
 	// A small board beside the pad explains the move this course introduces.
-	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"加速环", "按住 B 穿过"})
+	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"加速环", "长按跳跃穿过"})
 
 	// --- goal ---------------------------------------------------------------
 	const goalX = float32(-40.0)
