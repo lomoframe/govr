@@ -375,32 +375,6 @@ func addFence(b *builder) {
 	}
 }
 
-// addBalloons floats a few hot-air balloons over the valley.
-func addBalloons(b *builder) {
-	type balloon struct{ x, z, y, r float32 }
-	for i, bl := range []balloon{
-		{70, 10, 64, 5.2},
-		{-20, 84, 72, 6.0},
-		{108, -60, 58, 4.6},
-	} {
-		colors := [][3]float32{
-			{0.86, 0.36, 0.30}, {0.32, 0.48, 0.74}, {0.92, 0.76, 0.30},
-		}
-		cloth := colors[i%len(colors)]
-		b.sphere(bl.x, bl.y+bl.r, bl.z, bl.r, 5, 9, false,
-			func(t float32) [3]float32 { return lerp3(cloth, [3]float32{0.95, 0.93, 0.88}, 0.25+0.5*t) })
-		b.cone(bl.x, bl.y+bl.r*0.15, bl.z, bl.r*0.42, bl.r*0.5, 8, shade(cloth, 0.85))
-		basket := [3]float32{0.68, 0.52, 0.34}
-		b.box([3]float32{bl.x, bl.y - 2.6, bl.z}, [3]float32{1.3, 0.9, 1.3}, 0, basket)
-		for _, sx := range []float32{-1, 1} {
-			for _, sz := range []float32{-1, 1} {
-				b.box([3]float32{bl.x + sx*0.5, bl.y - 1.2, bl.z + sz*0.5},
-					[3]float32{0.05, 2.1, 0.05}, 0, basket)
-			}
-		}
-	}
-}
-
 // addWindmill builds a stone tower with four sails.
 func addWindmill(b *builder, x, z float32) {
 	base := valleyGround(x, z)

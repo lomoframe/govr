@@ -154,7 +154,6 @@ func Plaza() *Scene {
 	addFlowers(&foliage)
 	addCreek(&foliage)
 	addFence(&foliage)
-	addBalloons(&foliage)
 	addWindmill(&foliage, -96, 66)
 	addLakeGrass(&foliage)
 	addClouds(&clouds)

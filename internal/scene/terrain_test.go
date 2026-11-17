@@ -17,9 +17,8 @@ func TestValleyStaysClearOfThePlaza(t *testing.T) {
 		}
 		found++
 		for _, v := range p.Vertices {
-			// The landscape must stay under the plaza, but the same batch carries
-			// sky scenery (hot-air balloons), so only the band around the plaza
-			// floor is forbidden: nothing may sit between the ground and the air.
+			// The landscape must stay under the plaza; only the band around
+			// the plaza floor is forbidden, so nothing pokes up through it.
 			if v.Pos[1] > -10 && v.Pos[1] < 20 {
 				t.Fatalf("valley vertex at y=%.2f is too close to the plaza floor", v.Pos[1])
 			}

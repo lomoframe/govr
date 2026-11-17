@@ -86,6 +86,7 @@ type app struct {
 	goalNeon    scene.Platform
 	onGoal      bool
 	animals     []animal
+	balloons    []balloon
 	rng         *rand.Rand
 	dashHeld    bool
 	vrDebug     bool
@@ -202,6 +203,7 @@ func main() {
 	}
 	a.rng = rand.New(rand.NewSource(20261116))
 	a.spawnAnimals()
+	a.spawnBalloons()
 
 	if *startLevel != 1 {
 		if *startLevel < 1 || *startLevel >= len(courseSpawns) {
@@ -314,6 +316,7 @@ func main() {
 		a.updateAudio(a.dt)
 		a.updateAnimals(a.dt)
 		a.pushAnimals()
+		a.pushBalloons(float32(glfw.GetTime()))
 		if a.fireworks != nil {
 			a.fireworks.Update(a.dt)
 		}
@@ -503,6 +506,12 @@ type animal struct {
 	phase    float32
 }
 
+// balloon is one runtime hot-air balloon drifting over the valley.
+type balloon struct {
+	mesh int
+	spot scene.BalloonSpot
+}
+
 // spawnAnimals uploads the animal meshes and scatters the herd over the meadow.
 func (a *app) spawnAnimals() {
 	if a.renderer == nil {
@@ -560,6 +569,21 @@ func (a *app) spawnAnimals() {
 	}
 	a.spawnFlyers(butterfly, 2, 0.8, 9.0)
 	a.spawnFlyers(dragonfly, 2, 2.0, 20.0)
+}
+
+// spawnBalloons uploads the hot-air balloons that drift over the valley.
+func (a *app) spawnBalloons() {
+	if a.renderer == nil {
+		return
+	}
+	for _, spot := range scene.BalloonSpots() {
+		mesh, err := a.renderer.AddProp(scene.BalloonMesh(spot))
+		if err != nil {
+			log.Printf("balloon mesh: %v", err)
+			return
+		}
+		a.balloons = append(a.balloons, balloon{mesh: mesh, spot: spot})
+	}
 }
 
 // shoreRadius maps t in [0,1) onto the outer part of the shore band, so the
@@ -746,6 +770,25 @@ func (a *app) pushAnimals() {
 		})
 	}
 	a.renderer.SetCritters(draws)
+}
+
+// pushBalloons hands the current drift poses to the renderer.
+func (a *app) pushBalloons(t float32) {
+	if a.renderer == nil || len(a.balloons) == 0 {
+		return
+	}
+	draws := make([]gfx.PropDraw, 0, len(a.balloons))
+	for _, b := range a.balloons {
+		pos, yaw, roll, pitch := b.spot.At(t)
+		draws = append(draws, gfx.PropDraw{
+			Mesh:  b.mesh,
+			Pos:   pos,
+			Yaw:   yaw,
+			Roll:  roll,
+			Pitch: pitch,
+		})
+	}
+	a.renderer.SetProps(draws)
 }
 
 func (a *app) updateDesktop(dt float32) {

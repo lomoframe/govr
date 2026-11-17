@@ -44,6 +44,9 @@ type Renderer struct {
 	critters    []critterMesh
 	critterDraw []CritterDraw
 
+	props    []staticPart
+	propDraw []PropDraw
+
 	sunDir, sunColor, ambient, fogColor mgl32.Vec3
 	fogNear, fogFar                     float32
 
@@ -288,6 +291,15 @@ type CritterDraw struct {
 	Flap float32
 }
 
+// PropDraw places one runtime mesh in the world for a frame. Roll and Pitch are
+// small sway angles in radians (the drifting hot-air balloons use them).
+type PropDraw struct {
+	Mesh        int
+	Pos         [3]float32
+	Yaw         float32
+	Roll, Pitch float32
+}
+
 // AddCritter uploads an animal mesh and returns its handle.
 func (r *Renderer) AddCritter(c scene.Critter) (int, error) {
 	body, err := uploadStatic(c.Body)
@@ -375,6 +387,57 @@ func (r *Renderer) drawCritters(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 				gl.DrawElements(gl.Triangles, w.part.count, gl.UnsignedInt)
 			}
 		}
+	}
+
+	r.staticProg.Mat4(r.staticLoc.model, mgl32.Ident4())
+	r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
+	r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+}
+
+// AddProp uploads a runtime mesh (a drifting hot-air balloon) and returns its
+// handle.
+func (r *Renderer) AddProp(part scene.Part) (int, error) {
+	gpu, err := uploadStatic(part)
+	if err != nil {
+		return 0, err
+	}
+	r.props = append(r.props, gpu)
+	return len(r.props) - 1, nil
+}
+
+// SetProps replaces the runtime meshes drawn by the next Draw call.
+func (r *Renderer) SetProps(list []PropDraw) { r.propDraw = list }
+
+// drawProps draws the drifting props with the static pipeline and the valley
+// fog, matching the grass they float over.
+func (r *Renderer) drawProps(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
+	if len(r.propDraw) == 0 || len(r.props) == 0 {
+		return
+	}
+	gl.UseProgram(uint32(r.staticProg))
+	r.staticProg.Mat4(r.staticLoc.viewProj, viewProj)
+	r.staticProg.Vec3(r.staticLoc.sunDir, r.sunDir[0], r.sunDir[1], r.sunDir[2])
+	r.staticProg.Vec3(r.staticLoc.sunColor, r.sunColor[0], r.sunColor[1], r.sunColor[2])
+	r.staticProg.Vec3(r.staticLoc.ambient, r.ambient[0], r.ambient[1], r.ambient[2])
+	r.staticProg.Vec3(r.staticLoc.fogColor, r.fogColor[0], r.fogColor[1], r.fogColor[2])
+	r.staticProg.Float(r.staticLoc.fogNear, 120)
+	r.staticProg.Float(r.staticLoc.fogFar, 380)
+	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
+	r.staticProg.Vec4(r.staticLoc.tint, 1, 1, 1, 1)
+	r.staticProg.Float(r.staticLoc.emissive, 0)
+
+	for _, d := range r.propDraw {
+		if d.Mesh < 0 || d.Mesh >= len(r.props) {
+			continue
+		}
+		p := r.props[d.Mesh]
+		model := mgl32.Translate3D(d.Pos[0], d.Pos[1], d.Pos[2]).
+			Mul4(mgl32.HomogRotate3DY(d.Yaw)).
+			Mul4(mgl32.HomogRotate3DZ(d.Roll)).
+			Mul4(mgl32.HomogRotate3DX(d.Pitch))
+		r.staticProg.Mat4(r.staticLoc.model, model)
+		gl.BindVAO(p.vao)
+		gl.DrawElements(gl.Triangles, p.count, gl.UnsignedInt)
 	}
 
 	r.staticProg.Mat4(r.staticLoc.model, mgl32.Ident4())
@@ -476,6 +539,7 @@ func (r *Renderer) Draw(view, proj mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32)
 		r.drawSky(viewProj)
 		r.drawScene(viewProj, camPos)
 		r.drawCritters(viewProj, camPos)
+		r.drawProps(viewProj, camPos)
 	} else {
 		gl.UseProgram(uint32(r.floorProg))
 		gl.BindVAO(r.floorVAO)
