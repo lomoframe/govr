@@ -18,6 +18,7 @@ func TestClipLengths(t *testing.T) {
 		{"cheer", synthCheer(), 66150},
 		{"accel", synthAccel(r), 9922},
 		{"brake", synthBrake(r), 7497},
+		{"footstep", synthFootstep(r), 2646},
 	}
 	for _, c := range cases {
 		if got := len(c.pcm); got != c.want {
@@ -42,6 +43,7 @@ func TestClipPeaks(t *testing.T) {
 		{"cheer", synthCheer(), 0.80},
 		{"accel", synthAccel(r), 0.60},
 		{"brake", synthBrake(r), 0.55},
+		{"footstep", synthFootstep(r), 0},
 	}
 	for _, c := range cases {
 		peak := float32(0)

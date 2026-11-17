@@ -25,9 +25,10 @@ const (
 	Cheer
 	Accel
 	Brake
+	Footstep
 )
 
-const clipCount = 6
+const clipCount = 7
 
 var (
 	ready   bool
@@ -55,6 +56,7 @@ func Init() error {
 	buffers[Cheer] = upload(synthCheer())
 	buffers[Accel] = upload(synthAccel(rng))
 	buffers[Brake] = upload(synthBrake(rng))
+	buffers[Footstep] = upload(synthFootstep(rng))
 
 	C.govr_audio_wind_buffer(wind)
 	C.govr_audio_wind(0, 1)
@@ -96,6 +98,9 @@ func Play(clip Clip, gain float32) {
 		// Vary the pitch of bursts a little so a long show does not loop
 		// verbatim.
 		pitch = 0.9 + 0.2*(0.5+0.5*rng.next())
+	}
+	if clip == Footstep {
+		pitch = 0.92 + 0.14*(0.5+0.5*rng.next())
 	}
 	C.govr_audio_play(buf, C.float(gain), C.float(pitch))
 }

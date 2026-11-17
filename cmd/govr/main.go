@@ -70,6 +70,8 @@ type app struct {
 	dashDir     mgl32.Vec3
 	jumpBuffer  float32
 	dashBuffer  float32
+	stepTimer   float32
+	stepSide    bool
 	carryVel    mgl32.Vec3
 	carryDrag   float32
 	glideVel    mgl32.Vec3
@@ -94,6 +96,7 @@ type app struct {
 	// Glass coaster: unlocked after clearing course 6, boarded at the south gate.
 	coasterPath     *scene.CoasterPath
 	coasterCar      int
+	gliderMesh      int
 	coasterUnlocked bool
 	riding          bool
 	rideS, rideV    float32
@@ -228,11 +231,17 @@ func main() {
 	a.spawnBalloons()
 	a.coasterPath = scene.Coaster()
 	a.coasterCar = -1
+	a.gliderMesh = -1
 	if a.renderer != nil {
 		if car, err := a.renderer.AddProp(scene.CoasterCar()); err == nil {
 			a.coasterCar = car
 		} else {
 			log.Printf("coaster car: %v", err)
+		}
+		if glider, err := a.renderer.AddProp(scene.GliderMesh()); err == nil {
+			a.gliderMesh = glider
+		} else {
+			log.Printf("glider: %v", err)
 		}
 	}
 	a.rideModel = mgl32.Ident4()
@@ -839,7 +848,18 @@ func (a *app) pushProps(t float32) {
 	if a.renderer == nil {
 		return
 	}
-	draws := make([]gfx.PropDraw, 0, len(a.balloons)+1)
+	draws := make([]gfx.PropDraw, 0, len(a.balloons)+2)
+	if a.gliderMesh >= 0 && a.gliding() {
+		roll := -0.18*a.dbgStick[0] + 0.03*sinf(t*2.1)
+		draws = append(draws, gfx.PropDraw{
+			Mesh:        a.gliderMesh,
+			Pos:         [3]float32{a.rigPos[0], a.rigY, a.rigPos[2]},
+			Yaw:         a.facingYaw(),
+			Roll:        roll,
+			Pitch:       0.04 * cosf(t*1.7),
+			DoubleSided: true,
+		})
+	}
 	if a.coasterUnlocked && a.coasterCar >= 0 && a.coasterPath != nil {
 		m := a.rideModel
 		if !a.riding {
@@ -1039,6 +1059,9 @@ func brakeSpeed(v, remaining, decel float32) float32 {
 // reset to the station immediately; the player keeps the current position and
 // falls or lands from there.
 func (a *app) dismountCoaster() {
+	pose := a.coasterPath.At(a.rideS)
+	speed := a.rideV
+	dist := a.rideS
 	a.riding = false
 	a.rideS, a.rideV, a.rideT = 0, 0, 0
 	a.rideBraking, a.rideStopped, a.rideStopAt = false, false, 0
@@ -1046,12 +1069,18 @@ func (a *app) dismountCoaster() {
 	a.rideModel = mgl32.Ident4()
 	a.grounded = false
 	a.vy = jumpSpeed
+	if up := pose.Tangent[1] * speed; up > 0 {
+		a.vy += up
+	}
+	// Keep the car's horizontal momentum in the shared carry channel; the
+	// jump-off should feel like leaving the seat, not hitting an invisible wall.
+	a.setCarry(mgl32.Vec3{pose.Tangent[0] * speed, 0, pose.Tangent[2] * speed}, 1.2)
 	a.airJumps = 1
 	a.jumpBuffer, a.dashBuffer = 0, 0
 	a.jumpHeld = true // the same A press must not double-jump next frame
 	a.prevZ = a.rigPos[2]
 	a.coasterCd = glfw.GetTime() + 2
-	log.Printf("coaster: jumped off at %.0f m; car reset to the station", a.rideS)
+	log.Printf("coaster: jumped off at %.0f m with %.0f m/s carry; car reset to the station", dist, speed)
 }
 
 // finishCoaster puts the player back on the station deck.
@@ -1525,6 +1554,21 @@ func (a *app) updateAudio(dt float32) {
 	a.windGain += (target - a.windGain) * blend
 	a.windPitch += (pitch - a.windPitch) * blend
 	audio.Wind(a.windGain, a.windPitch)
+
+	if !a.riding && a.grounded && !a.gliding() && a.inputDir.Len() > 0.5 {
+		a.stepTimer -= dt
+		if a.stepTimer <= 0 {
+			gain := float32(0.16)
+			if a.stepSide {
+				gain = 0.14
+			}
+			audio.Play(audio.Footstep, gain)
+			a.stepSide = !a.stepSide
+			a.stepTimer = 0.42
+		}
+	} else {
+		a.stepTimer = 0
+	}
 }
 
 // ringIntersectsPlayer reports whether the player's vertical body segment
@@ -1694,11 +1738,16 @@ func (a *app) respawnAtCourseStart() {
 	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 }
 
-// tryReturnToPlaza is the Y-button escape from the valley: it only applies
-// while standing on the landscape, and puts the player back at the plaza
-// centre without touching course progress or unlocked abilities.
+// tryReturnToPlaza handles Y on the valley floor: before the final course is
+// cleared it returns to the current course's start; only a fully cleared run
+// returns to the plaza centre.
 func (a *app) tryReturnToPlaza() {
 	if !a.grounded || !a.onValleyFloor() {
+		return
+	}
+	if !a.finished && !a.coasterUnlocked {
+		a.respawnAtCourseStart()
+		log.Printf("returned to level %d start (Y)", a.course)
 		return
 	}
 	a.rigPos = mgl32.Vec3{0, 0, 0}

@@ -112,6 +112,25 @@ func synthLanding(r *noise) []float32 {
 	return pcm
 }
 
+// synthFootstep is a very short, soft heel-to-toe thump for walking. It is
+// deliberately quieter and duller than the landing clip.
+func synthFootstep(r *noise) []float32 {
+	const dur = float32(0.12)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		f := 88 - 28*u
+		body := sinf(twoPi*f*t) * expf(-32*t) * 0.55
+		lp += 0.32 * (r.next() - lp)
+		edge := lp * 0.9 * expf(-52*t)
+		pcm[i] = body + 0.22*edge
+	}
+	return pcm
+}
+
 // synthBoost is a rising whoosh, like air rushing past a ring.
 func synthBoost(r *noise) []float32 {
 	const dur = float32(0.55)

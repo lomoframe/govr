@@ -310,6 +310,8 @@ type PropDraw struct {
 	// Transparent props (the glass car) are blended after the opaque props.
 	Transparent bool
 	Alpha       float32
+	// DoubleSided draws both faces (the glider canopy is seen from below).
+	DoubleSided bool
 }
 
 // AddCritter uploads an animal mesh and returns its handle.
@@ -455,8 +457,14 @@ func (r *Renderer) drawProps(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 			model = d.Matrix
 		}
 		r.staticProg.Mat4(r.staticLoc.model, model)
+		if d.DoubleSided {
+			gl.Disable(gl.CullFace)
+		}
 		gl.BindVAO(p.vao)
 		gl.DrawElements(gl.Triangles, p.count, gl.UnsignedInt)
+		if d.DoubleSided {
+			gl.Enable(gl.CullFace)
+		}
 	}
 
 	r.staticProg.Mat4(r.staticLoc.model, mgl32.Ident4())

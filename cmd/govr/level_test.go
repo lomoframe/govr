@@ -197,10 +197,10 @@ func TestLandingSurfaces(t *testing.T) {
 	}
 }
 
-// TestFallLandsThenYReturnsToPlaza drops the rig off the bridge and checks the
-// new escape rule: it lands on the grass and stays there, jump/dash no longer
-// teleport it, and Y returns it to the plaza centre.
-func TestFallLandsThenYReturnsToPlaza(t *testing.T) {
+// TestFallLandsThenYReturnsToCourse checks the escape rule: falling lands on
+// the grass, jump/dash no longer teleport, Y returns to the current course
+// start, and only a fully cleared run returns to the plaza.
+func TestFallLandsThenYReturnsToCourse(t *testing.T) {
 	a := testApp()
 	a.rigPos = mgl32.Vec3{0, 0, -40}
 	a.grounded = false
@@ -238,11 +238,23 @@ func TestFallLandsThenYReturnsToPlaza(t *testing.T) {
 		t.Fatal("dash returned to the plaza")
 	}
 
-	// Y is the way back.
+	// Y returns to the current course start before the final clear.
+	wantPos, wantY := a.respawnPos, a.respawnY
+	a.grounded = true
+	a.tryReturnToPlaza()
+	if !a.grounded || a.rigPos != wantPos || a.rigY != wantY {
+		t.Fatalf("Y returned to (%v, y=%.2f), want course start (%v, y=%.2f)",
+			a.rigPos, a.rigY, wantPos, wantY)
+	}
+
+	// Only a fully cleared run sends Y to the plaza.
+	a.finished = true
+	a.rigPos = mgl32.Vec3{0, 0, -40}
+	a.rigY = top
 	a.grounded = true
 	a.tryReturnToPlaza()
 	if !a.grounded || a.rigPos != (mgl32.Vec3{}) || a.rigY != 0 {
-		t.Fatalf("Y returned to (%v, y=%.2f), want the plaza centre", a.rigPos, a.rigY)
+		t.Fatalf("cleared-run Y returned to (%v, y=%.2f), want the plaza", a.rigPos, a.rigY)
 	}
 }
 
