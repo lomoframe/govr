@@ -53,7 +53,7 @@ appimage-arm64: frame
 
 # The signs bundle a ~15 KB glyph subset of Source Han Sans CN (OFL-1.1).
 # Regenerate it whenever the sign text changes; needs python3-fonttools.
-SIGN_CHARS := 跳跃按起二段空中再前冲滑翔住加速环穿过全部通关恭喜或上下左右键手柄台落地光视传始束成功败作者长稍等送到下一关刺()ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 :+-!?@.
+SIGN_CHARS := 跳跃按起二段空中再前冲滑翔住加速环穿过全部通关恭喜或上下左右键手柄台落地光视传始束成功败作者长稍等送到下一关刺床()ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 :+-!?@.
 
 font:
 	pyftsubset /usr/share/fonts/adobe-source-han-sans/SourceHanSansCN-Regular.otf \

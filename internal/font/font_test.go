@@ -5,7 +5,10 @@ import "testing"
 // TestEmbeddedFontRenders checks the bundled subset parses and produces ink for
 // Chinese text, so the single-file build can draw the signboards.
 func TestEmbeddedFontRenders(t *testing.T) {
-	for _, text := range []string{"跳跃", "作者", "lomoalbert@gmail.com", "稍等传送到下一关", "二段跳+冲刺(X)"} {
+	for _, text := range []string{
+		"跳跃(A)", "跳床", "二段跳", "二段跳+冲刺(X)", "滑翔(长按A)", "加速环",
+		"作者", "lomoalbert@gmail.com", "稍等传送到下一关",
+	} {
 		line, err := Render(Embedded(), text, 24)
 		if err != nil {
 			t.Fatalf("Render(%q): %v", text, err)
@@ -31,7 +34,7 @@ func TestEmbeddedFontRenders(t *testing.T) {
 // own: a missing glyph is silently blank, while the line-level test above can
 // still pass because the other characters supply ink.
 func TestEmbeddedFontCoversEverySignGlyph(t *testing.T) {
-	for _, r := range "二段跳+冲刺(X)稍等传送到下一关" {
+	for _, r := range "跳跃(A)跳床二段跳+冲刺(X)滑翔(长按A)加速环稍等传送到下一关" {
 		line, err := Render(Embedded(), string(r), 24)
 		if err != nil {
 			t.Fatalf("Render(%q): %v", r, err)

@@ -51,7 +51,7 @@ func stepsLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 
 	// A small board on the right of the pad; it sits in front of the gold post
 	// and close enough to the spawn that the post cannot hide it.
-	addSign(rock, glow, startX+1.1, startTop, startZ-1.9, signYawTo(startX+1.1, startZ-1.9, startX, startZ), []string{"二段跳", "空中再按 A"})
+	addSign(rock, glow, startX+1.1, startTop, startZ-1.9, signYawTo(startX+1.1, startZ-1.9, startX, startZ), []string{"二段跳"})
 
 	// --- stone steps --------------------------------------------------------
 	// Centres are 4.6-5.2 m apart with 1.0 m rises: a single hop covers at

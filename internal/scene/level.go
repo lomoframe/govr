@@ -167,7 +167,7 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform, []Ring) {
 
 	// A small board just inside the north gate, on the player's right.
 	addSign(&rock, &glow, 1.9, 0, -20.6,
-		signYawTo(1.9, -20.6, 0.4, -15.0), []string{"跳跃", "按 A 起跳"})
+		signYawTo(1.9, -20.6, 0.4, -15.0), []string{"跳跃(A)"})
 
 	// --- goal platform ------------------------------------------------------
 	goalZ := float32(GoalZ)

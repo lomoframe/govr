@@ -36,10 +36,11 @@ func glideLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 		goldTrim.box([3]float32{startX, startTop + 0.06, startZ + side*1.65},
 			[3]float32{3.4, 0.08, 0.1}, 0, c.gold)
 	}
-	// Teal posts point out over the drop, the way the glide goes.
+	// Teal posts point out over the drop, the way the glide goes. Keep them
+	// wide of the signboard on the right.
 	for _, side := range []float32{-1, 1} {
-		stoneTrim.cylinder([3]float32{startX + side*1.2, startTop + 0.55, startZ - 1.5}, 0.08, 1.1, 6, c.iron)
-		glow.sphere(startX+side*1.2, startTop+1.1, startZ-1.5, 0.16, 3, 6, false,
+		stoneTrim.cylinder([3]float32{startX + side*1.7, startTop + 0.55, startZ - 1.5}, 0.08, 1.1, 6, c.iron)
+		glow.sphere(startX+side*1.7, startTop+1.1, startZ-1.5, 0.16, 3, 6, false,
 			func(float32) [3]float32 { return c.pad })
 	}
 	platforms = append(platforms, Platform{
@@ -49,7 +50,7 @@ func glideLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	})
 
 	// A small board beside the pad explains the move this course introduces.
-	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"滑翔", "长按跳跃"})
+	addSign(rock, glow, startX+1.0, startTop, startZ-1.9, signYawTo(startX+1.0, startZ-1.9, startX, startZ), []string{"滑翔(长按A)"})
 
 	// --- glide platforms ----------------------------------------------------
 	// Each hop drops 4 m and spans 16-17 m while weaving +/-6 m sideways:

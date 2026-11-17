@@ -36,10 +36,11 @@ func ringLevel(rock, stoneTrim, goldTrim, glow *builder, rings *[]Ring) []Platfo
 		goldTrim.box([3]float32{startX, startTop + 0.06, startZ + side*1.65},
 			[3]float32{3.4, 0.08, 0.1}, 0, c.gold)
 	}
-	// Teal posts frame the run-up to the first hoop.
+	// Teal posts frame the run-up to the first hoop. Keep them wide of the
+	// signboard on the right.
 	for _, side := range []float32{-1, 1} {
-		stoneTrim.cylinder([3]float32{startX + side*1.2, startTop + 0.55, startZ - 1.5}, 0.08, 1.1, 6, c.iron)
-		glow.sphere(startX+side*1.2, startTop+1.1, startZ-1.5, 0.16, 3, 6, false,
+		stoneTrim.cylinder([3]float32{startX + side*1.7, startTop + 0.55, startZ - 1.5}, 0.08, 1.1, 6, c.iron)
+		glow.sphere(startX+side*1.7, startTop+1.1, startZ-1.5, 0.16, 3, 6, false,
 			func(float32) [3]float32 { return c.pad })
 	}
 	platforms = append(platforms, Platform{
@@ -75,7 +76,7 @@ func ringLevel(rock, stoneTrim, goldTrim, glow *builder, rings *[]Ring) []Platfo
 	}
 
 	// A small board beside the pad explains the move this course introduces.
-	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"加速环", "长按跳跃穿过"})
+	addSign(rock, glow, startX+1.0, startTop, startZ-1.9, signYawTo(startX+1.0, startZ-1.9, startX, startZ), []string{"加速环"})
 
 	// --- goal ---------------------------------------------------------------
 	const goalX = float32(-40.0)

@@ -62,6 +62,11 @@ func addSignSized(rock, glow *builder, cx, baseY, cz, yaw, boardW, boardH float3
 	}
 
 	maxTextW, maxTextH := boardW-0.14, boardH-0.12
+	if len(lines2) == 1 {
+		// A single short line otherwise scales up until it fills the whole
+		// board; keep it at a normal sign-text height instead.
+		maxTextH = boardH * 0.42
+	}
 	scale := maxTextW / float32(maxW)
 	total := float32(0)
 	for _, l := range lines2 {

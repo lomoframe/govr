@@ -38,10 +38,11 @@ func trampolineLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 		goldTrim.box([3]float32{0, startTop + 0.06, startZ + side*1.95},
 			[3]float32{4.0, 0.08, 0.1}, 0, c.gold)
 	}
-	// Two markers frame the first trampoline so the way on is obvious.
+	// Two markers frame the first trampoline so the way on is obvious. Keep
+	// them wide enough for the signboard on the right.
 	for _, side := range []float32{-1, 1} {
-		stoneTrim.cylinder([3]float32{side * 1.5, startTop + 0.55, startZ - 1.75}, 0.08, 1.1, 6, c.iron)
-		glow.sphere(side*1.5, startTop+1.1, startZ-1.75, 0.16, 3, 6, false,
+		stoneTrim.cylinder([3]float32{side * 1.9, startTop + 0.55, startZ - 1.75}, 0.08, 1.1, 6, c.iron)
+		glow.sphere(side*1.9, startTop+1.1, startZ-1.75, 0.16, 3, 6, false,
 			func(float32) [3]float32 { return c.pad })
 	}
 	platforms = append(platforms, Platform{
@@ -49,6 +50,9 @@ func trampolineLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 		Half:   [2]float32{2.0, 2.0},
 		Top:    startTop,
 	})
+
+	// A small board introduces the trampoline course.
+	addSign(rock, glow, 1.1, startTop, startZ-1.9, signYawTo(1.1, startZ-1.9, 0, startZ), []string{"跳床"})
 
 	// --- trampolines --------------------------------------------------------
 	// Decks climb 0.6 m per hop with their centres 3.6 m apart: one bounce
