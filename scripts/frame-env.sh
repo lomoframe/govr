@@ -2,7 +2,7 @@
 # Runs a command with the cgo environment pointed at a user-space ARM64 sysroot.
 #
 # Cross compiling for Steam Frame needs ARM64 copies of the GL/X11/openal/
-# freetype/openvr headers and libs. Drop them under <sysroot>/usr (see README)
+# openvr headers and libs. Drop them under <sysroot>/usr (see README)
 # and this wires the include, library and pkg-config paths, then adds an
 # $ORIGIN rpath so a libopenvr_api.so shipped next to the binary is found.
 #
@@ -14,7 +14,7 @@ sysroot=${1:-}
 [ $# -gt 0 ] && shift
 
 if [ -n "$sysroot" ] && [ -d "$sysroot/usr/lib" ]; then
-	CGO_CFLAGS="-I$sysroot/usr/include -I$sysroot/usr/include/freetype2"
+	CGO_CFLAGS="-I$sysroot/usr/include"
 	CGO_CXXFLAGS="-I$sysroot/usr/include -I$sysroot/usr/include/openvr"
 	# --allow-shlib-undefined: the OpenVR SDK's libopenvr_api.so leaves
 	# vr::CleanupInternalInterfaces for the SteamVR runtime to provide.

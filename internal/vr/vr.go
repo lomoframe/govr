@@ -21,6 +21,48 @@ const (
 	RightHand = 1
 )
 
+// OpenVR event types that ask the application to exit (openvr.h VREvent_*).
+const (
+	vEventQuit                = 700
+	vEventProcessQuit         = 701
+	vEventDriverRequestedQuit = 704
+)
+
+// Button masks from openvr.h's ButtonMaskFromId(k_EButton_*): one bit per
+// button id. The raw ulButtonPressed word is decoded here instead of in the
+// C++ shim.
+const (
+	buttonMenu    uint64 = 1 << 1  // k_EButton_ApplicationMenu
+	buttonGrip    uint64 = 1 << 2  // k_EButton_Grip
+	buttonA       uint64 = 1 << 7  // k_EButton_A
+	buttonStick   uint64 = 1 << 32 // k_EButton_SteamVR_Touchpad
+	buttonTrigger uint64 = 1 << 33 // k_EButton_SteamVR_Trigger
+)
+
+// mat34 expands OpenVR's row-major 3x4 pose into the column-major 4x4 that
+// mgl32 and OpenGL expect.
+func mat34(raw [12]float32) mgl32.Mat4 {
+	var m mgl32.Mat4
+	for row := 0; row < 3; row++ {
+		for col := 0; col < 4; col++ {
+			m[col*4+row] = raw[row*4+col]
+		}
+	}
+	m[12], m[13], m[14], m[15] = raw[3], raw[7], raw[11], 1
+	return m
+}
+
+// transpose4 converts OpenVR's row-major 4x4 matrices to column-major.
+func transpose4(raw [16]float32) mgl32.Mat4 {
+	var m mgl32.Mat4
+	for row := 0; row < 4; row++ {
+		for col := 0; col < 4; col++ {
+			m[col*4+row] = raw[row*4+col]
+		}
+	}
+	return m
+}
+
 // Present reports whether SteamVR sees a headset at all.
 func Present() bool { return C.govr_vr_present() == 1 }
 
@@ -86,16 +128,16 @@ func RenderTargetSize() (int32, int32) {
 
 // Projection returns the eye projection matrix (OpenGL convention).
 func Projection(eye int, near, far float32) mgl32.Mat4 {
-	var m [16]float32
-	C.govr_vr_projection(C.int(eye), C.float(near), C.float(far), (*C.float)(unsafe.Pointer(&m[0])))
-	return mgl32.Mat4(m)
+	var raw [16]float32
+	C.govr_vr_projection(C.int(eye), C.float(near), C.float(far), (*C.float)(unsafe.Pointer(&raw[0])))
+	return transpose4(raw)
 }
 
 // EyeToHead is the fixed offset of the eye from the headset origin.
 func EyeToHead(eye int) mgl32.Mat4 {
-	var m [16]float32
-	C.govr_vr_eye_to_head(C.int(eye), (*C.float)(unsafe.Pointer(&m[0])))
-	return mgl32.Mat4(m)
+	var raw [12]float32
+	C.govr_vr_eye_to_head(C.int(eye), (*C.float)(unsafe.Pointer(&raw[0])))
+	return mat34(raw)
 }
 
 // WaitPoses blocks until the compositor has poses for this frame.
@@ -108,11 +150,11 @@ func WaitPoses() error {
 
 // Pose returns the device-to-standing matrix for a tracked device.
 func Pose(device int) (mgl32.Mat4, bool) {
-	var m [16]float32
-	if C.govr_vr_pose(C.int(device), (*C.float)(unsafe.Pointer(&m[0]))) != 1 {
+	var raw [12]float32
+	if C.govr_vr_pose(C.int(device), (*C.float)(unsafe.Pointer(&raw[0]))) != 1 {
 		return mgl32.Ident4(), false
 	}
-	return mgl32.Mat4(m), true
+	return mat34(raw), true
 }
 
 // Submit hands an eye texture to the compositor.
@@ -130,7 +172,8 @@ func QuitRequested() bool {
 		if C.govr_vr_poll_event(&t) == 0 {
 			return false
 		}
-		if C.govr_vr_is_quit_event(t) == 1 {
+		switch int(t) {
+		case vEventQuit, vEventProcessQuit, vEventDriverRequestedQuit:
 			return true
 		}
 	}
@@ -147,11 +190,11 @@ type ControllerState struct {
 
 // ControllerAim returns the pose whose -Z axis points at the aim target.
 func ControllerAim(device int) (mgl32.Mat4, bool) {
-	var m [16]float32
-	if C.govr_vr_controller_aim(C.uint(device), (*C.float)(unsafe.Pointer(&m[0]))) != 1 {
+	var raw [12]float32
+	if C.govr_vr_controller_aim(C.uint(device), (*C.float)(unsafe.Pointer(&raw[0]))) != 1 {
 		return mgl32.Ident4(), false
 	}
-	return mgl32.Mat4(m), true
+	return mat34(raw), true
 }
 
 // ControllerAxes returns the raw rAxis x/y pairs (up to 5) for a device.
@@ -176,19 +219,19 @@ func Controller(hand int) (uint32, ControllerState, bool) {
 	}
 	var ax, ay, trig C.float
 	var raw C.ulonglong
-	var bits C.uint
-	if C.govr_vr_controller_state(dev, &ax, &ay, &trig, &raw, &bits) == 0 {
+	if C.govr_vr_controller_state(dev, &ax, &ay, &trig, &raw) == 0 {
 		return 0, ControllerState{}, false
 	}
+	pressed := uint64(raw)
 	return uint32(dev), ControllerState{
 		AxisX:       float32(ax),
 		AxisY:       float32(ay),
 		TriggerAxis: float32(trig),
-		Raw:         uint64(raw),
-		Trigger:     bits&1 != 0,
-		Grip:        bits&2 != 0,
-		A:           bits&4 != 0,
-		Menu:        bits&8 != 0,
-		Stick:       bits&16 != 0,
+		Raw:         pressed,
+		Trigger:     pressed&buttonTrigger != 0,
+		Grip:        pressed&buttonGrip != 0,
+		A:           pressed&buttonA != 0,
+		Menu:        pressed&buttonMenu != 0,
+		Stick:       pressed&buttonStick != 0,
 	}, true
 }

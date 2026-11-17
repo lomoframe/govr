@@ -25,27 +25,6 @@ vr::VRActionHandle_t g_actJump = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actDash = vr::k_ulInvalidActionHandle;
 bool g_actionsReady = false;
 
-// HmdMatrix34_t is row-major with the translation in the last column; the
-// output is a column-major 4x4 as OpenGL wants it.
-void mat34_to_mat4(const vr::HmdMatrix34_t &in, float *out) {
-    out[0] = in.m[0][0];
-    out[1] = in.m[1][0];
-    out[2] = in.m[2][0];
-    out[3] = 0.0f;
-    out[4] = in.m[0][1];
-    out[5] = in.m[1][1];
-    out[6] = in.m[2][1];
-    out[7] = 0.0f;
-    out[8] = in.m[0][2];
-    out[9] = in.m[1][2];
-    out[10] = in.m[2][2];
-    out[11] = 0.0f;
-    out[12] = in.m[0][3];
-    out[13] = in.m[1][3];
-    out[14] = in.m[2][3];
-    out[15] = 1.0f;
-}
-
 } // namespace
 
 extern "C" {
@@ -211,22 +190,18 @@ void govr_vr_projection(int eye, float near_z, float far_z, float *out16) {
     if (g_sys == nullptr) {
         return;
     }
-    // HmdMatrix44_t is row-major; OpenGL/mgl32 want column-major.
     const vr::HmdMatrix44_t m =
         g_sys->GetProjectionMatrix(static_cast<vr::EVREye>(eye), near_z, far_z);
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            out16[col * 4 + row] = m.m[row][col];
-        }
-    }
+    memcpy(out16, m.m, sizeof(m.m));
 }
 
-void govr_vr_eye_to_head(int eye, float *out16) {
-    memset(out16, 0, sizeof(float) * 16);
+void govr_vr_eye_to_head(int eye, float *out12) {
+    memset(out12, 0, sizeof(float) * 12);
     if (g_sys == nullptr) {
         return;
     }
-    mat34_to_mat4(g_sys->GetEyeToHeadTransform(static_cast<vr::EVREye>(eye)), out16);
+    const vr::HmdMatrix34_t m = g_sys->GetEyeToHeadTransform(static_cast<vr::EVREye>(eye));
+    memcpy(out12, m.m, sizeof(m.m));
 }
 
 int govr_vr_wait_poses(void) {
@@ -243,14 +218,14 @@ int govr_vr_wait_poses(void) {
     return 0;
 }
 
-int govr_vr_pose(int device, float *out16) {
+int govr_vr_pose(int device, float *out12) {
     if (device < 0 || device >= static_cast<int>(vr::k_unMaxTrackedDeviceCount)) {
         return 0;
     }
     if (!g_poses[device].bPoseIsValid) {
         return 0;
     }
-    mat34_to_mat4(g_poses[device].mDeviceToAbsoluteTracking, out16);
+    memcpy(out12, g_poses[device].mDeviceToAbsoluteTracking.m, sizeof(float) * 12);
     return 1;
 }
 
@@ -287,18 +262,7 @@ int govr_vr_poll_event(int *event_type) {
     return 1;
 }
 
-int govr_vr_is_quit_event(int event_type) {
-    switch (static_cast<vr::EVREventType>(event_type)) {
-    case vr::VREvent_Quit:
-    case vr::VREvent_ProcessQuit:
-    case vr::VREvent_DriverRequestedQuit:
-        return 1;
-    default:
-        return 0;
-    }
-}
-
-int govr_vr_controller_aim(unsigned int device, float *out16) {
+int govr_vr_controller_aim(unsigned int device, float *out12) {
     if (g_sys == nullptr || device >= vr::k_unMaxTrackedDeviceCount) {
         return 0;
     }
@@ -314,7 +278,7 @@ int govr_vr_controller_aim(unsigned int device, float *out16) {
     if (!pose.bPoseIsValid) {
         return 0;
     }
-    mat34_to_mat4(pose.mDeviceToAbsoluteTracking, out16);
+    memcpy(out12, pose.mDeviceToAbsoluteTracking.m, sizeof(float) * 12);
     return 1;
 }
 
@@ -333,7 +297,7 @@ int govr_vr_controller(int hand, unsigned int *device) {
 }
 
 int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, float *trigger_axis,
-                             unsigned long long *raw_buttons, unsigned int *buttons) {
+                             unsigned long long *raw_buttons) {
     if (g_sys == nullptr || device >= vr::k_unMaxTrackedDeviceCount) {
         return 0;
     }
@@ -343,31 +307,12 @@ int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, 
         return 0;
     }
 
-    unsigned int bits = 0;
-    const uint64_t pressed = state.ulButtonPressed;
-    if (pressed & vr::ButtonMaskFromId(vr::k_EButton_SteamVR_Trigger)) {
-        bits |= 1u << 0;
-    }
-    if (pressed & vr::ButtonMaskFromId(vr::k_EButton_Grip)) {
-        bits |= 1u << 1;
-    }
-    if (pressed & vr::ButtonMaskFromId(vr::k_EButton_A)) {
-        bits |= 1u << 2;
-    }
-    if (pressed & vr::ButtonMaskFromId(vr::k_EButton_ApplicationMenu)) {
-        bits |= 1u << 3;
-    }
-    if (pressed & vr::ButtonMaskFromId(vr::k_EButton_SteamVR_Touchpad)) {
-        bits |= 1u << 4;
-    }
-
     *axis_x = state.rAxis[0].x;
     *axis_y = state.rAxis[0].y;
     // The trigger sits on rAxis[1] for wand-style controllers but on rAxis[2]
     // for the streamed Deckard pads used here, where rAxis[1] stays zero.
     *trigger_axis = state.rAxis[1].x > state.rAxis[2].x ? state.rAxis[1].x : state.rAxis[2].x;
     *raw_buttons = state.ulButtonPressed;
-    *buttons = bits;
     return 1;
 }
 

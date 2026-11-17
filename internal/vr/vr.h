@@ -25,33 +25,33 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
 
 void govr_vr_render_size(int *w, int *h);
 
-/* Column-major 4x4 matrices, directly usable by OpenGL. */
+/* Row-major matrices exactly as OpenVR returns them; the layout conversion to
+ * OpenGL's column-major form happens in Go. */
 void govr_vr_projection(int eye, float near_z, float far_z, float *out16);
-void govr_vr_eye_to_head(int eye, float *out16);
+void govr_vr_eye_to_head(int eye, float *out12);
 
 /* Blocks until the compositor has new poses for this frame. */
 int govr_vr_wait_poses(void);
 
-/* Fills out16 with the device-to-standing matrix. Returns 0 when the pose is
- * not valid this frame. */
-int govr_vr_pose(int device, float *out16);
+/* Fills out12 with the row-major device-to-standing matrix. Returns 0 when the
+ * pose is not valid this frame. */
+int govr_vr_pose(int device, float *out12);
 
 int govr_vr_submit(int eye, unsigned int texture);
 
 /* Returns 1 and fills event_type when an event was pending. */
 int govr_vr_poll_event(int *event_type);
-/* Returns 1 when the event type means "application should exit". */
-int govr_vr_is_quit_event(int event_type);
 
-/* Aim pose of a controller (device -Z points where the user aims).
- * Returns 0 when the pose is not valid yet. */
-int govr_vr_controller_aim(unsigned int device, float *out16);
+/* Aim pose of a controller (device -Z points where the user aims), row-major
+ * 3x4. Returns 0 when the pose is not valid yet. */
+int govr_vr_controller_aim(unsigned int device, float *out12);
 
 /* hand: 0 = left, 1 = right. Returns 0 and fills device when present. */
 int govr_vr_controller(int hand, unsigned int *device);
-/* Semantic button bits: 1 trigger, 2 grip, 4 A, 8 menu, 16 stick click. */
+/* Raw stick axes, analog trigger and ulButtonPressed; the semantic button bits
+ * are decoded in Go. */
 int govr_vr_controller_state(unsigned int device, float *axis_x, float *axis_y, float *trigger_axis,
-                             unsigned long long *raw_buttons, unsigned int *buttons);
+                             unsigned long long *raw_buttons);
 
 /* Copies count raw rAxis x/y pairs into out2 (2 floats per axis, up to 5). */
 int govr_vr_controller_axes(unsigned int device, float *out2, int count);

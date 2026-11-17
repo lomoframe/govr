@@ -1,55 +1,99 @@
 // Package audio plays the game's procedurally synthesised sounds: fireworks,
-// landing thuds, boost whooshes, a looping glide wind and the applause that
+// landing thuds, boost whooshes, a looping glide wind and the fanfare that
 // celebrates clearing a course.
 package audio
 
 /*
 #cgo LDFLAGS: -lopenal
 #include <stdlib.h>
-#include "audio.h"
+#include "openal.h"
 */
 import "C"
 
-import "fmt"
+import (
+	"fmt"
+	"unsafe"
+)
 
 // Clip identifies a one-shot sound.
 type Clip int
 
 const (
-	Firework Clip = C.GOVR_CLIP_FIREWORK
-	Landing  Clip = C.GOVR_CLIP_LANDING
-	Boost    Clip = C.GOVR_CLIP_BOOST
-	Cheer    Clip = C.GOVR_CLIP_CHEER
+	Firework Clip = iota
+	Landing
+	Boost
+	Cheer
 )
 
-var ready bool
+const clipCount = 4
+
+var (
+	ready   bool
+	buffers [clipCount]C.uint
+	// rng is shared by the whole synthesis pass and then keeps driving the
+	// per-shot pitch variation, exactly like the single seed the C version had.
+	rng = &noise{state: 22222}
+)
 
 // Init opens the audio device and synthesises every clip. It is best effort:
 // on failure the game keeps running silently.
 func Init() error {
 	buf := C.malloc(256)
 	defer C.free(buf)
-	if C.govr_audio_init((*C.char)(buf), 256) != 1 {
+	if C.govr_audio_open((*C.char)(buf), 256) != 1 {
 		return fmt.Errorf("%s", C.GoString((*C.char)(buf)))
 	}
+
+	// Same order as the clips have always been built, so the noise sequences
+	// stay stable.
+	buffers[Firework] = upload(synthFirework(rng))
+	buffers[Landing] = upload(synthLanding(rng))
+	buffers[Boost] = upload(synthBoost(rng))
+	wind := upload(synthWind(rng))
+	buffers[Cheer] = upload(synthCheer())
+
+	C.govr_audio_wind_buffer(wind)
+	C.govr_audio_wind(0, 1)
 	ready = true
 	return nil
+}
+
+func upload(samples []float32) C.uint {
+	pcm := toPCM(samples)
+	if len(pcm) == 0 {
+		return 0
+	}
+	return C.govr_audio_buffer((*C.short)(unsafe.Pointer(&pcm[0])), C.int(len(pcm)), sampleRate)
 }
 
 // Close releases the device and every buffer.
 func Close() {
 	if ready {
-		C.govr_audio_shutdown()
+		C.govr_audio_close()
 		ready = false
 	}
 }
 
 // Play starts a one-shot clip; gain above 1 is clamped by the backend.
 func Play(clip Clip, gain float32) {
-	if !ready || gain <= 0 {
+	if !ready || gain <= 0 || clip < 0 || clip >= clipCount {
 		return
 	}
-	C.govr_audio_play(C.int(clip), C.float(gain))
+	buf := buffers[clip]
+	if buf == 0 {
+		return
+	}
+	if clip == Cheer {
+		C.govr_audio_play_solo(buf, C.float(gain))
+		return
+	}
+	pitch := float32(1)
+	if clip == Firework {
+		// Vary the pitch of bursts a little so a long show does not loop
+		// verbatim.
+		pitch = 0.9 + 0.2*(0.5+0.5*rng.next())
+	}
+	C.govr_audio_play(buf, C.float(gain), C.float(pitch))
 }
 
 // Wind drives the looping wind loop: gain 0 is silent, pitch scales its speed.
@@ -57,5 +101,5 @@ func Wind(gain, pitch float32) {
 	if !ready {
 		return
 	}
-	C.govr_audio_wind(C.float(gain), C.float(pitch))
+	C.govr_audio_wind(C.float(clamp(gain, 0, 1)), C.float(clamp(pitch, 0.5, 2)))
 }

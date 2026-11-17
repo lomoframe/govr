@@ -18,8 +18,8 @@ shot: build
 	./$(BIN) -desktop -orbit -width 1600 -height 900 -screenshot docs/overview.png -frames 40
 
 # Steam Frame (ARM64 SteamOS) build. Cross cgo needs an aarch64 toolchain plus an
-# ARM64 sysroot carrying libGL/libGLEW/libopenvr_api/libopenal/freetype and the
-# X11 libs glfw links against. SYS_ARM64 points at a user-space sysroot holding
+# ARM64 sysroot carrying libGL/libGLEW/libopenvr_api/libopenal and the X11
+# libs glfw links against. SYS_ARM64 points at a user-space sysroot holding
 # those under usr/ (see README); an empty or missing path falls back to whatever
 # the cross toolchain ships.
 CC_ARM64 ?= aarch64-linux-gnu-gcc

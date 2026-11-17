@@ -8,11 +8,12 @@ import (
 )
 
 // Signs are small Minecraft-style boards on a post, planted beside a course.
-// Their text is rasterised at startup with FreeType from a system CJK face and
-// then turned into flat quads, so no font or texture asset ships with the game.
+// Their text is rasterised at startup with golang.org/x/image from a bundled
+// glyph subset and then turned into flat quads, so no font or texture asset is
+// needed at run time.
 
-// signFontPaths are the system fallbacks, used when the bundled subset cannot
-// be unpacked (for example if /tmp is read-only).
+// signFontPaths are the system fallbacks, used if the bundled subset cannot be
+// parsed.
 var signFontPaths = []string{
 	"/usr/share/fonts/adobe-source-han-sans/SourceHanSansCN-Regular.otf",
 	"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
@@ -83,20 +84,18 @@ func addSignSized(rock, glow *builder, cx, baseY, cz, yaw, boardW, boardH float3
 }
 
 // renderSignLine rasterises one line: the bundled subset first, then the
-// system CJK faces if it cannot be unpacked.
+// system CJK faces if the subset cannot be parsed.
 func renderSignLine(text string) (font.Line, error) {
 	var lastErr error
-	if path, err := font.Embedded(); err == nil {
-		if line, err := renderWith(path, text); err == nil {
-			return line, nil
-		} else {
-			lastErr = err
-		}
+	if line, err := font.Render(font.Embedded(), text, signFontPx); err == nil {
+		logSignFont("embedded subset")
+		return line, nil
 	} else {
 		lastErr = err
 	}
 	for _, path := range signFontPaths {
-		if line, err := renderWith(path, text); err == nil {
+		if line, err := font.RenderFile(path, text, signFontPx); err == nil {
+			logSignFont(path)
 			return line, nil
 		} else {
 			lastErr = err
@@ -105,14 +104,13 @@ func renderSignLine(text string) (font.Line, error) {
 	return font.Line{}, lastErr
 }
 
-// renderWith rasterises with one face and logs the choice once.
-func renderWith(path, text string) (font.Line, error) {
-	line, err := font.RenderLine(path, text, signFontPx)
-	if err == nil && !signFontLogged {
-		signFontLogged = true
-		log.Printf("sign font: %s", path)
+// logSignFont keeps the "which face" log to a single line.
+func logSignFont(face string) {
+	if signFontLogged {
+		return
 	}
-	return line, err
+	signFontLogged = true
+	log.Printf("sign font: %s", face)
 }
 
 // emitSignLine turns a coverage mask into merged quads: every horizontal run of

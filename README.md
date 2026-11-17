@@ -16,7 +16,7 @@ Go 写的 SteamVR 小游戏：广场出发，穿过六段各有机制的空中�
 - **第五关滑翔下降（长按跳跃）**：倒数第二段是向下走的滑翔关卡——每块平台下沉 4 米、空档 16.5 米，二段跳加冲刺也够不到，必须在空中**长按跳跃键**滑翔过去。
 - **第六关加速环**：最后一段没有任何平台——滑翔穿过四个金色加速环，环半径只有 1.4 米、间隔 36 米且左右轻微交错，每穿一环获得一次强前冲（约多飞 14 米）并把下落托住，最后落到下方金盘。
 - **终点霓虹**：通关金盘中央的柱子和金球已去掉，只保留四角火盆；玩家站到金盘上时，四角火盆尖端会亮起脉动的青色霓虹（渲染器在 `DrawGoalNeon` 里按火盆环半径画四颗发光球，发光强度随时间呼吸）。
-- **程序化音效**：基于 OpenAL，全部在启动时用代码合成（无音频资源）——烟花每炸一朵是一声真实起爆（起爆脆响 + 130→50 Hz 下沉爆响 + 46 Hz 隆隆 + 一把火花噼啪 + 90 ms 户外回声）、穿过加速环有上扬的呼啸、滑翔时有循环风声，风声的音量与音高跟着滑翔速度走；**每关通关时响 3 秒庆祝铃声**（`render_cheer`：C5–E5–G5–C6 铃声琶音绽开成持续和弦，下垫 G3+D4 纯五度铺底，再加一层 75 ms 短回声），它独占一个音源，不会被连续礼花抢占。早期版本用噪声合成「人群掌声」，实际听感是沙沙声，已放弃。
+- **程序化音效**：基于 OpenAL，全部在启动时用代码合成（无音频资源）——烟花每炸一朵是一声真实起爆（起爆脆响 + 130→50 Hz 下沉爆响 + 46 Hz 隆隆 + 一把火花噼啪 + 90 ms 户外回声）、穿过加速环有上扬的呼啸、滑翔时有循环风声，风声的音量与音高跟着滑翔速度走；**每关通关时响 3 秒庆祝铃声**（`synthCheer`：C5–E5–G5–C6 铃声琶音绽开成持续和弦，下垫 G3+D4 纯五度铺底，再加一层 75 ms 短回声），它独占一个音源，不会被连续礼花抢占。早期版本用噪声合成「人群掌声」，实际听感是沙沙声，已放弃。
 - **桌面镜像 / 回退**：同一套渲染代码输出到窗口；`-desktop` 强制桌面模式，头显未连接时也会自动回退，方便开发与截图。窗口默认跟随玩家视角（有头显时镜像头显位姿，无头显时第一人称 WASD 移动），`-orbit` 可切回环绕广场的预览相机。
 - **近距离观察**：`-orbit` 桌面预览下鼠标左键环绕、滚轮缩放、右键平移；默认跟随视角可直接用 WASD 走遍广场与关卡。
 - **无外部图形框架**：GLFW 建窗口取输入，OpenGL 调用由 `internal/gl` 薄 cgo 封装（GLEW），着色器内联在源码里。
@@ -28,12 +28,11 @@ Go 写的 SteamVR 小游戏：广场出发，穿过六段各有机制的空中�
   - Arch: `openvr` 包，头文件在 `/usr/include/openvr/`
 - `libGLEW`、`libGL`、`libglfw`（Go 绑定自带 GLFW 源码，仍需 X11 开发库）
 - `libopenal` + `AL/al.h`（音效；打不开设备时自动静音运行）
-- `libfreetype`（提示牌文字用；中文字体已内置——见下方「单一可执行文件」）
 - 运行期：SteamVR（Linux 下为 XWayland 上的 X11 程序）
 
 ```bash
 # Debian/Ubuntu 参考
-sudo apt install libglew-dev libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libopenal-dev libfreetype-dev fonts-noto-cjk
+sudo apt install libglew-dev libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libopenal-dev
 ```
 
 ## 构建与运行
@@ -62,7 +61,7 @@ make font
 
 **ARM64 用户空间 sysroot**（Arch 官方仓库没有 ARM64 包，用 Arch Linux ARM 的包解到用户目录，不需要 root）：
 
-- 需要 `glew`、`libglvnd`（`GL/*.h` 在这里，`mesa` 不必装——GL 头文件已由 libglvnd 提供，运行时用设备上的）、`openal`、`freetype2`（连同 `libpng`、`brotli`、`bzip2`、`zlib`、`expat`），以及 GLFW 后端链接的 `xorgproto`、`libx11`、`libxrandr`、`libxinerama`、`libxcursor`、`libxi`、`libxext`、`libxxf86vm`（带 `libxcb`、`libxau`、`libxdmcp` 传递依赖）。
+- 需要 `glew`、`libglvnd`（`GL/*.h` 在这里，`mesa` 不必装——GL 头文件已由 libglvnd 提供，运行时用设备上的）、`openal`，以及 GLFW 后端链接的 `xorgproto`、`libx11`、`libxrandr`、`libxinerama`、`libxcursor`、`libxi`、`libxext`、`libxxf86vm`（带 `libxcb`、`libxau`、`libxdmcp` 传递依赖）。
 - 从 `http://mirror.archlinuxarm.org/aarch64/extra/`（少数在 `core/`）下载对应的 `.pkg.tar.xz`，逐个 `tar -xf <包> -C ~/.local/aarch64-sysroot`。`zlib` 的文件名带 epoch 冒号，要加 `--force-local`，否则 tar 会当成远程主机。
 - `libopenvr_api.so` 需要自己编（ALARM 没有这个包），用与 `internal/vr` 头文件相同版本的 OpenVR SDK：
 
@@ -83,7 +82,7 @@ cp headers/openvr.h headers/openvr_capi.h headers/openvr_driver.h \
 
 注意：已在 Steam Frame 真机上跑通（该机 GLX 是 zink on Turnip/Adreno，`glxinfo` 显示 `zink Vulkan 1.4(Turnip Adreno)`），VR 以 1728×1728/眼、4x MSAA 正常提交。真机上唯一踩到的坑是桌面窗口的默认帧缓冲 MSAA：ARM64 上默认关掉（`-win-msaa 0`），否则 `glfwSwapBuffers` 会在驱动里 SIGSEGV。
 
-Steam Frame（SteamOS）上的运行前提：SteamVR 提供 `libopenvr_api.so` 与 compositor；本程序是 X11 + OpenGL 应用，通过 XWayland 运行；系统需有 `libGL`、`libGLEW`、`libopenal`、`libfreetype`（提示牌的字体已内置，无需系统装中文字体）。
+Steam Frame（SteamOS）上的运行前提：SteamVR 提供 `libopenvr_api.so` 与 compositor；本程序是 X11 + OpenGL 应用，通过 XWayland 运行；系统需有 `libGL`、`libGLEW`、`libopenal`（提示牌字体已内嵌，无需系统字体或 FreeType）。
 
 参数：
 
@@ -104,7 +103,7 @@ Steam Frame（SteamOS）上的运行前提：SteamVR 提供 `libopenvr_api.so` �
 
 ## 技能解锁顺序
 
-技能随关卡逐步解锁，前面关卡用不了还没学到的动作。每关起点旁都插着一块 Minecraft 风格的小牌子（木桩 + 木板），牌面文字在启动时用 FreeType 从系统思源黑体渲染成位图，再转成面片贴上去，所以中文不需要额外贴图资源；第 1 关讲跳跃、第 3 关讲二段跳、第 4 关讲前冲、第 5 关讲滑翔、第 6 关讲加速环，第六关终点金盘上插着「全部通关」牌。
+技能随关卡逐步解锁，前面关卡用不了还没学到的动作。每关起点旁都插着一块 Minecraft 风格的小牌子（木桩 + 木板），牌面文字在启动时用 `golang.org/x/image` 从内嵌的思源黑体字形子集渲染成位图，再转成面片贴上去，所以中文不需要额外贴图资源；第 1 关讲跳跃、第 3 关讲二段跳、第 4 关讲前冲、第 5 关讲滑翔、第 6 关讲加速环，第六关终点金盘上插着「全部通关」牌。
 
 | 关卡 | 新增技能 | 说明 |
 | --- | --- | --- |
@@ -215,7 +214,9 @@ Steam Frame（SteamOS）上的运行前提：SteamVR 提供 `libopenvr_api.so` �
 
 ```
 cmd/govr/          程序入口：窗口、主循环、玩家物理、VR/桌面两条渲染路径
-internal/vr/       OpenVR C++ shim + Go 包装（初始化、位姿、投影、提交、手柄）
+internal/vr/       OpenVR C++ shim + Go 包装（初始化、位姿、投影、提交、手柄；矩阵布局与按键判定在 Go）
+internal/audio/    程序化音效（Go 合成 PCM，C 只做 OpenAL 设备/缓冲/声源）
+internal/font/     内嵌字形子集的纯 Go 排版与栅格化（golang.org/x/image）
 internal/gfx/      渲染器：场景着色器、地面网格、轨道相机、烟花粒子
 internal/gl/       OpenGL 4.1 core 的薄 cgo 封装（GLEW）
 internal/scene/    程序化场景几何（广场、天空穹顶、天桥/蹦床/石阶/冲刺/滑翔/加速环六关、光照参数）
