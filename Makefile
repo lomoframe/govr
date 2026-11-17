@@ -1,9 +1,18 @@
 BIN := bin/govr
 
-.PHONY: build run desktop vr shot frame font test vet tidy clean
+# Performance-neutral size trim: keep default -O2 / inlining, but drop C debug
+# info, split C sections so the linker can discard dead code, and strip the
+# final binary. No runtime-affecting optimization flags here.
+SIZE_CFLAGS := -O2 -g0 -ffunction-sections -fdata-sections
+SIZE_GOFLAGS := -trimpath -buildvcs=false
+SIZE_LDFLAGS := -s -w -buildid= -extldflags=-Wl,--gc-sections
+
+.PHONY: build run desktop vr shot frame font test vet tidy clean appimage appimage-amd64 appimage-arm64
 
 build:
-	go build -o $(BIN) ./cmd/govr
+	CGO_CFLAGS="$(SIZE_CFLAGS)" CGO_CXXFLAGS="$(SIZE_CFLAGS)" \
+	CGO_LDFLAGS="-Wl,--gc-sections -Wl,--as-needed" \
+	go build $(SIZE_GOFLAGS) -ldflags "$(SIZE_LDFLAGS)" -o $(BIN) ./cmd/govr
 
 run: build
 	./$(BIN)
@@ -29,7 +38,18 @@ SYS_ARM64 ?= $(HOME)/.local/aarch64-sysroot
 frame:
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=$(CC_ARM64) CXX=$(CXX_ARM64) \
 		./scripts/frame-env.sh "$(SYS_ARM64)" \
-		go build -trimpath -ldflags "-s -w" -o bin/govr-frame ./cmd/govr
+		go build $(SIZE_GOFLAGS) -ldflags "$(SIZE_LDFLAGS)" -o bin/govr-frame ./cmd/govr
+
+# AppImage bundles the non-system libraries (OpenAL/GLEW/OpenVR) while leaving
+# GL and X11 to the host driver. Needs squashfs-tools; the runtime is cached
+# under ~/.cache/govr-appimage.
+appimage: appimage-amd64 appimage-arm64
+
+appimage-amd64: build
+	./scripts/build-appimage.sh amd64 bin/govr dist/govr-linux-amd64.AppImage
+
+appimage-arm64: frame
+	./scripts/build-appimage.sh arm64 bin/govr-frame dist/govr-linux-arm64.AppImage
 
 # The signs bundle a 14 KB glyph subset of Source Han Sans CN (OFL-1.1).
 # Regenerate it whenever the sign text changes; needs python3-fonttools.
