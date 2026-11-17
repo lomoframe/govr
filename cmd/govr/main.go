@@ -48,45 +48,47 @@ type app struct {
 	dt       float32
 
 	// The model is fixed in the world; locomotion moves the player rig.
-	rigPos     mgl32.Vec3
-	rigYaw     float32
-	rigY       float32
-	vy         float32
-	grounded   bool
-	turnArmed  bool
-	jumpHeld   bool
-	viewPitch  float32
-	orbit      bool
-	platforms  []scene.Platform
-	fireworks  *gfx.Fireworks
-	cleared    [7]bool
-	warpAt     float64
-	warpLevel  int
-	respawnPos mgl32.Vec3
-	respawnY   float32
-	airJumps   int
-	dashT      float32
-	dashCd     float32
-	dashDir    mgl32.Vec3
-	carryVel   mgl32.Vec3
-	carryDrag  float32
-	glideVel   mgl32.Vec3
-	glideHeld  bool
-	glideOn    bool
-	course     int
-	rings      []scene.Ring
-	ringsHit   int
-	prevZ      float32
-	inputDir   mgl32.Vec3
-	lastBoom   int
-	windGain   float32
-	windPitch  float32
-	showGoal   scene.Platform
-	showUntil  float64
-	goalNeon   scene.Platform
-	onGoal     bool
-	animals    []animal
-	balloons   []balloon
+	rigPos      mgl32.Vec3
+	rigYaw      float32
+	rigY        float32
+	vy          float32
+	grounded    bool
+	turnArmed   bool
+	jumpHeld    bool
+	viewPitch   float32
+	orbit       bool
+	platforms   []scene.Platform
+	fireworks   *gfx.Fireworks
+	cleared     [7]bool
+	warpAt      float64
+	warpLevel   int
+	respawnPos  mgl32.Vec3
+	respawnY    float32
+	airJumps    int
+	dashT       float32
+	dashCd      float32
+	dashDir     mgl32.Vec3
+	carryVel    mgl32.Vec3
+	carryDrag   float32
+	glideVel    mgl32.Vec3
+	glideHeld   bool
+	glideOn     bool
+	course      int
+	rings       []scene.Ring
+	ringsHit    int
+	prevZ       float32
+	inputDir    mgl32.Vec3
+	lastBoom    int
+	lastActions vr.Actions
+	actionsOK   bool
+	windGain    float32
+	windPitch   float32
+	showGoal    scene.Platform
+	showUntil   float64
+	goalNeon    scene.Platform
+	onGoal      bool
+	animals     []animal
+	balloons    []balloon
 	// Glass coaster: unlocked after clearing course 6, boarded at the south gate.
 	coasterPath     *scene.CoasterPath
 	coasterCar      int
@@ -1099,11 +1101,12 @@ func (a *app) debugControllers() {
 	rdev, _, rok := vr.Controller(vr.RightHand)
 	log.Printf("dbg controllers left=%v(%d) right=%v(%d)", lok, ldev, rok, rdev)
 
-	if act, ok := vr.ReadActions(); ok {
+	if a.actionsOK {
+		act := a.lastActions
 		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v",
 			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash)
 	} else {
-		// Legacy fallback is in use; the raw button bits are the useful detail.
+		// The manifest is not live; the raw button bits are the useful detail.
 		for _, hand := range []int{vr.LeftHand, vr.RightHand} {
 			if dev, st, ok := vr.Controller(hand); ok {
 				log.Printf("dbg hand=%d dev=%d raw=0x%x axis=(%.2f,%.2f) trigAxis=%.2f trigger=%v grip=%v",
@@ -1174,7 +1177,10 @@ func (a *app) updateFromController(dt float32) {
 
 	var moveX, moveY, turnX float32
 	jumpPressed, dashPressed, glideHeld := false, false, false
-	if act, ok := vr.ReadActions(); ok {
+	act, actionsOK := vr.ReadActions()
+	a.actionsOK = actionsOK
+	if actionsOK {
+		a.lastActions = act
 		moveX, moveY = act.MoveX, act.MoveY
 		turnX = act.TurnX
 		jumpPressed, dashPressed = act.Jump, act.Dash
@@ -1478,8 +1484,20 @@ func (a *app) updateAudio(dt float32) {
 	audio.Wind(a.windGain, a.windPitch)
 }
 
+// ringIntersectsPlayer reports whether the player's vertical body segment
+// crosses the hoop. Using the feet alone rejected passes through the lower half
+// of a ring whenever the feet dropped more than one radius below its centre.
+func ringIntersectsPlayer(r scene.Ring, x, feetY float32) bool {
+	dx := x - r.Center[0]
+	if absf(dx) > r.Radius {
+		return false
+	}
+	half := float32(math.Sqrt(float64(r.Radius*r.Radius - dx*dx)))
+	return feetY <= r.Center[1]+half && feetY+bodyHeight >= r.Center[1]-half
+}
+
 // checkRings boosts the player when they fly through a ring this frame. The
-// rings' planes face the course axis, so a Z crossing inside the hoop counts.
+// rings' planes face the course axis, so a Z crossing through the hoop counts.
 func (a *app) checkRings() {
 	prev, cur := a.prevZ, a.rigPos[2]
 	a.prevZ = cur
@@ -1487,7 +1505,7 @@ func (a *app) checkRings() {
 		if prev <= r.Center[2] || cur > r.Center[2] {
 			continue
 		}
-		if absf(a.rigPos[0]-r.Center[0]) > r.Radius || absf(a.rigY-r.Center[1]) > r.Radius {
+		if !ringIntersectsPlayer(r, a.rigPos[0], a.rigY) {
 			continue
 		}
 		a.ringsHit++

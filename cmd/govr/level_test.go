@@ -807,6 +807,29 @@ func sixthCourse(t *testing.T) []scene.Platform {
 	return all[first : last+1]
 }
 
+// TestRingAcceptsLowerHalfOfHoop pins the trigger geometry: the player's body
+// is a vertical segment, so passing through the lower half counts even when the
+// feet are more than one radius below the ring centre.
+func TestRingAcceptsLowerHalfOfHoop(t *testing.T) {
+	r := scene.Ring{Center: [3]float32{0, 10, -5}, Radius: 1.4}
+	cases := []struct {
+		name     string
+		x, feetY float32
+		want     bool
+	}{
+		{"feet below centre, body inside", 0, 8.4, true},
+		{"body entirely below hoop", 0, 6.3, false},
+		{"lower side of hoop", 1.3, 8.4, true},
+		{"beside hoop", 1.5, 8.4, false},
+		{"upper half", 0, 9.5, true},
+	}
+	for _, c := range cases {
+		if got := ringIntersectsPlayer(r, c.x, c.feetY); got != c.want {
+			t.Errorf("%s: intersects=%v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // TestRingCourseHasHoops checks the last course really is ring-only: a pad, a
 // goal and a descending chain of boost rings.
 func TestRingCourseHasHoops(t *testing.T) {

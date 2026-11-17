@@ -23,7 +23,26 @@ vr::VRActionHandle_t g_actTurn = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actTrigger = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actJump = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actDash = vr::k_ulInvalidActionHandle;
+vr::VRInputValueHandle_t g_leftHand = vr::k_ulInvalidInputValueHandle;
+vr::VRInputValueHandle_t g_rightHand = vr::k_ulInvalidInputValueHandle;
 bool g_actionsReady = false;
+
+// readDigital asks for one action, optionally restricted to one hand. Checking
+// the combined action and each hand separately matters because the combined
+// query can report inactive while the hand that is actually pressing the
+// button still has live data.
+bool readDigital(vr::IVRInput *input, vr::VRActionHandle_t action,
+                 vr::VRInputValueHandle_t source) {
+    if (input == nullptr || action == vr::k_ulInvalidActionHandle) {
+        return false;
+    }
+    vr::InputDigitalActionData_t data = {};
+    if (input->GetDigitalActionData(action, &data, sizeof(data), source) !=
+        vr::VRInputError_None) {
+        return false;
+    }
+    return data.bActive && data.bState;
+}
 
 } // namespace
 
@@ -62,6 +81,8 @@ int govr_vr_init(char *err, int errlen) {
 
 void govr_vr_shutdown(void) {
     g_actionsReady = false;
+    g_leftHand = vr::k_ulInvalidInputValueHandle;
+    g_rightHand = vr::k_ulInvalidInputValueHandle;
     g_comp = nullptr;
     if (g_sys != nullptr) {
         vr::VR_Shutdown();
@@ -108,6 +129,10 @@ int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
             return 0;
         }
     }
+    g_leftHand = vr::k_ulInvalidInputValueHandle;
+    g_rightHand = vr::k_ulInvalidInputValueHandle;
+    input->GetInputSourceHandle("/user/hand/left", &g_leftHand);
+    input->GetInputSourceHandle("/user/hand/right", &g_rightHand);
     g_actionsReady = true;
     return 1;
 }
@@ -144,11 +169,12 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
     set.ulActionSet = g_actionSet;
     set.ulRestrictedToDevice = vr::k_ulInvalidInputValueHandle;
     if (input->UpdateActionState(&set, sizeof(set), 1) != vr::VRInputError_None) {
-        return 0;
+        // Do not drop to legacy input here: after a manifest load SteamVR
+        // serves no legacy button state, so the old fallback would turn a
+        // transient update error into a completely dead frame of input.
     }
 
     vr::InputAnalogActionData_t analog = {};
-    vr::InputDigitalActionData_t digital = {};
     const auto handle = vr::k_ulInvalidInputValueHandle;
 
     if (input->GetAnalogActionData(g_actMove, &analog, sizeof(analog), handle) == vr::VRInputError_None &&
@@ -164,14 +190,19 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
         analog.bActive) {
         *trigger = analog.x;
     }
-    if (input->GetDigitalActionData(g_actJump, &digital, sizeof(digital), handle) == vr::VRInputError_None &&
-        digital.bActive) {
-        *jump = digital.bState ? 1 : 0;
-    }
-    if (input->GetDigitalActionData(g_actDash, &digital, sizeof(digital), handle) == vr::VRInputError_None &&
-        digital.bActive) {
-        *dash = digital.bState ? 1 : 0;
-    }
+
+    // The combined action can be inactive for a frame while one controller is
+    // still reporting the button. Query both hands and OR the results.
+    *jump = (readDigital(input, g_actJump, handle) ||
+             readDigital(input, g_actJump, g_leftHand) ||
+             readDigital(input, g_actJump, g_rightHand))
+                ? 1
+                : 0;
+    *dash = (readDigital(input, g_actDash, handle) ||
+             readDigital(input, g_actDash, g_leftHand) ||
+             readDigital(input, g_actDash, g_rightHand))
+                ? 1
+                : 0;
     return 1;
 }
 
