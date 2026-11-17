@@ -36,10 +36,11 @@ func stepsLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 			[3]float32{4.0, 0.08, 0.1}, 0, c.gold)
 	}
 	// Gold posts mark the first gap, mirroring the teal pair on the
-	// trampoline pad.
+	// trampoline pad. Keep them wide enough that the right post clears the
+	// signboard instead of covering its last word.
 	for _, side := range []float32{-1, 1} {
-		stoneTrim.cylinder([3]float32{side * 1.5, startTop + 0.55, startZ - 1.75}, 0.08, 1.1, 6, c.iron)
-		glow.sphere(side*1.5, startTop+1.1, startZ-1.75, 0.16, 3, 6, false,
+		stoneTrim.cylinder([3]float32{side * 1.9, startTop + 0.55, startZ - 1.75}, 0.08, 1.1, 6, c.iron)
+		glow.sphere(side*1.9, startTop+1.1, startZ-1.75, 0.16, 3, 6, false,
 			func(float32) [3]float32 { return c.gold })
 	}
 	platforms = append(platforms, Platform{
@@ -48,8 +49,9 @@ func stepsLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 		Top:    startTop,
 	})
 
-	// A small board beside the pad explains the move this course introduces.
-	addSign(rock, glow, startX+1.9, startTop, startZ-1.9, signYawTo(startX+1.9, startZ-1.9, startX, startZ), []string{"二段跳", "空中再按 A"})
+	// A small board on the right of the pad; it sits in front of the gold post
+	// and close enough to the spawn that the post cannot hide it.
+	addSign(rock, glow, startX+1.1, startTop, startZ-1.9, signYawTo(startX+1.1, startZ-1.9, startX, startZ), []string{"二段跳", "空中再按 A"})
 
 	// --- stone steps --------------------------------------------------------
 	// Centres are 4.6-5.2 m apart with 1.0 m rises: a single hop covers at

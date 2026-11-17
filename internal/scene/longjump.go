@@ -49,7 +49,7 @@ func longJumpLevel(rock, stoneTrim, goldTrim, glow *builder) []Platform {
 	})
 
 	// A small board beside the pad explains the move this course introduces.
-	addSign(rock, glow, startX-1.9, startTop, startZ-1.9, signYawTo(startX-1.9, startZ-1.9, startX, startZ), []string{"前冲", "按 X 或 Shift"})
+	addSign(rock, glow, startX-1.9, startTop, startZ-1.1, signYawTo(startX-1.9, startZ-1.1, startX, startZ), []string{"二段跳+冲刺", "(X)"})
 
 	// --- long-jump slabs ----------------------------------------------------
 	// Centres are 6.6-6.8 m apart with 0.7 m rises: a double jump covers

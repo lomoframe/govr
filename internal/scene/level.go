@@ -172,6 +172,9 @@ func plazaLevel(cx, cz float32) ([]Part, []Platform, []Ring) {
 	// --- goal platform ------------------------------------------------------
 	goalZ := float32(GoalZ)
 	addGoalIsland(&rock, &stoneTrim, &goldTrim, &glow, GoalX, GoalTop, goalZ, 2.85)
+	// A board on the player's right explains the short wait before the warp.
+	addSign(&rock, &glow, GoalX+2.35, GoalTop, goalZ+0.35, 0,
+		[]string{"稍等", "传送到下一关"})
 
 	platforms = append(platforms, Platform{
 		Center: [2]float32{GoalX, goalZ},
