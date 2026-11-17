@@ -28,6 +28,12 @@ type Part struct {
 	// Panorama marks the sky shell that samples Scene.Panorama instead of using
 	// its vertex colours.
 	Panorama bool
+	// Coaster marks track/station geometry so the valley-clearance test does
+	// not mistake its fog override for landscape.
+	Coaster bool
+	// Transparent marks glass drawn with alpha blending. Tint alpha is its
+	// opacity; it is drawn after the opaque scene with depth writes on.
+	Transparent bool
 }
 
 // Panorama is an equirectangular backdrop: Pixels is W*H RGBA bytes with row 0

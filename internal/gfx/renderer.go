@@ -65,6 +65,7 @@ type staticPart struct {
 	fogNear       float32
 	fogFar        float32
 	panorama      bool
+	transparent   bool
 }
 
 // New uploads the scene and compiles the shaders. A current GL context is
@@ -187,16 +188,17 @@ func uploadStatic(part scene.Part) (staticPart, error) {
 		return staticPart{}, fmt.Errorf("empty part")
 	}
 	gpu := staticPart{
-		vao:      gl.GenVAO(),
-		vbo:      gl.GenBuffer(),
-		ibo:      gl.GenBuffer(),
-		count:    int32(len(part.Indices)),
-		tint:     part.Tint,
-		emissive: part.Emissive,
-		unlit:    part.Unlit,
-		fogNear:  part.FogNear,
-		fogFar:   part.FogFar,
-		panorama: part.Panorama,
+		vao:         gl.GenVAO(),
+		vbo:         gl.GenBuffer(),
+		ibo:         gl.GenBuffer(),
+		count:       int32(len(part.Indices)),
+		tint:        part.Tint,
+		emissive:    part.Emissive,
+		unlit:       part.Unlit,
+		fogNear:     part.FogNear,
+		fogFar:      part.FogFar,
+		panorama:    part.Panorama,
+		transparent: part.Transparent,
 	}
 
 	gl.BindVAO(gpu.vao)
@@ -298,6 +300,13 @@ type PropDraw struct {
 	Pos         [3]float32
 	Yaw         float32
 	Roll, Pitch float32
+	// Matrix overrides Pos/Yaw/Roll/Pitch when MatrixSet is true. The coaster
+	// car uses it so its frame stays correct through the course.
+	Matrix    mgl32.Mat4
+	MatrixSet bool
+	// Transparent props (the glass car) are blended after the opaque props.
+	Transparent bool
+	Alpha       float32
 }
 
 // AddCritter uploads an animal mesh and returns its handle.
@@ -427,7 +436,7 @@ func (r *Renderer) drawProps(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 	r.staticProg.Float(r.staticLoc.emissive, 0)
 
 	for _, d := range r.propDraw {
-		if d.Mesh < 0 || d.Mesh >= len(r.props) {
+		if d.Transparent || d.Mesh < 0 || d.Mesh >= len(r.props) {
 			continue
 		}
 		p := r.props[d.Mesh]
@@ -435,6 +444,9 @@ func (r *Renderer) drawProps(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 			Mul4(mgl32.HomogRotate3DY(d.Yaw)).
 			Mul4(mgl32.HomogRotate3DZ(d.Roll)).
 			Mul4(mgl32.HomogRotate3DX(d.Pitch))
+		if d.MatrixSet {
+			model = d.Matrix
+		}
 		r.staticProg.Mat4(r.staticLoc.model, model)
 		gl.BindVAO(p.vao)
 		gl.DrawElements(gl.Triangles, p.count, gl.UnsignedInt)
@@ -443,6 +455,107 @@ func (r *Renderer) drawProps(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 	r.staticProg.Mat4(r.staticLoc.model, mgl32.Ident4())
 	r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
 	r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+}
+
+// drawGlass draws the transparent glass deck after the opaque scene, before
+// the runtime props. It blends and writes depth, so scenery behind the glass
+// shows through once, while balloons behind it cannot bleed in later.
+func (r *Renderer) drawGlass(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
+	any := false
+	for _, p := range r.parts {
+		if p.transparent {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return
+	}
+	gl.Enable(gl.Blend)
+	gl.BlendFunc(0x0302, 0x0303) // SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+	gl.DepthMask(true)
+	gl.UseProgram(uint32(r.staticProg))
+	r.staticProg.Mat4(r.staticLoc.viewProj, viewProj)
+	r.staticProg.Mat4(r.staticLoc.model, mgl32.Ident4())
+	r.staticProg.Vec3(r.staticLoc.sunDir, r.sunDir[0], r.sunDir[1], r.sunDir[2])
+	r.staticProg.Vec3(r.staticLoc.sunColor, r.sunColor[0], r.sunColor[1], r.sunColor[2])
+	r.staticProg.Vec3(r.staticLoc.ambient, r.ambient[0], r.ambient[1], r.ambient[2])
+	r.staticProg.Vec3(r.staticLoc.fogColor, r.fogColor[0], r.fogColor[1], r.fogColor[2])
+	r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
+	r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
+	for _, p := range r.parts {
+		if !p.transparent {
+			continue
+		}
+		gl.BindVAO(p.vao)
+		r.staticProg.Vec4(r.staticLoc.tint, p.tint[0], p.tint[1], p.tint[2], p.tint[3])
+		r.staticProg.Float(r.staticLoc.emissive, p.emissive)
+		override := p.fogFar > 0
+		if override {
+			r.staticProg.Float(r.staticLoc.fogNear, p.fogNear)
+			r.staticProg.Float(r.staticLoc.fogFar, p.fogFar)
+		}
+		gl.DrawElements(gl.Triangles, p.count, gl.UnsignedInt)
+		if override {
+			r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
+			r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+		}
+	}
+	gl.BindVAO(0)
+	gl.Disable(gl.Blend)
+}
+
+// drawGlassProps draws the transparent runtime props (the one-piece glass car)
+// with alpha blending and no depth writes.
+func (r *Renderer) drawGlassProps(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
+	any := false
+	for _, d := range r.propDraw {
+		if d.Transparent {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return
+	}
+	gl.Enable(gl.Blend)
+	gl.BlendFunc(0x0302, 0x0303)
+	gl.DepthMask(false)
+	gl.UseProgram(uint32(r.staticProg))
+	r.staticProg.Mat4(r.staticLoc.viewProj, viewProj)
+	r.staticProg.Vec3(r.staticLoc.sunDir, r.sunDir[0], r.sunDir[1], r.sunDir[2])
+	r.staticProg.Vec3(r.staticLoc.sunColor, r.sunColor[0], r.sunColor[1], r.sunColor[2])
+	r.staticProg.Vec3(r.staticLoc.ambient, r.ambient[0], r.ambient[1], r.ambient[2])
+	r.staticProg.Vec3(r.staticLoc.fogColor, r.fogColor[0], r.fogColor[1], r.fogColor[2])
+	r.staticProg.Float(r.staticLoc.fogNear, r.fogNear)
+	r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
+	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
+	r.staticProg.Float(r.staticLoc.emissive, 0)
+	for _, d := range r.propDraw {
+		if !d.Transparent || d.Mesh < 0 || d.Mesh >= len(r.props) {
+			continue
+		}
+		model := mgl32.Translate3D(d.Pos[0], d.Pos[1], d.Pos[2]).
+			Mul4(mgl32.HomogRotate3DY(d.Yaw)).
+			Mul4(mgl32.HomogRotate3DZ(d.Roll)).
+			Mul4(mgl32.HomogRotate3DX(d.Pitch))
+		if d.MatrixSet {
+			model = d.Matrix
+		}
+		alpha := d.Alpha
+		if alpha <= 0 {
+			alpha = 0.35
+		}
+		r.staticProg.Mat4(r.staticLoc.model, model)
+		r.staticProg.Vec4(r.staticLoc.tint, 1, 1, 1, alpha)
+		p := r.props[d.Mesh]
+		gl.BindVAO(p.vao)
+		gl.DrawElements(gl.Triangles, p.count, gl.UnsignedInt)
+	}
+	gl.BindVAO(0)
+	gl.DepthMask(true)
+	gl.Disable(gl.Blend)
 }
 
 func (r *Renderer) DrawGoalNeon(view, proj mgl32.Mat4, goal scene.Platform, camPos mgl32.Vec3, emissive float32) {
@@ -538,8 +651,10 @@ func (r *Renderer) Draw(view, proj mgl32.Mat4, camPos mgl32.Vec3, bg [3]float32)
 		r.drawPanorama(viewProj)
 		r.drawSky(viewProj)
 		r.drawScene(viewProj, camPos)
+		r.drawGlass(viewProj, camPos)
 		r.drawCritters(viewProj, camPos)
 		r.drawProps(viewProj, camPos)
+		r.drawGlassProps(viewProj, camPos)
 	} else {
 		gl.UseProgram(uint32(r.floorProg))
 		gl.BindVAO(r.floorVAO)
@@ -602,7 +717,7 @@ func (r *Renderer) drawScene(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
 
 	for _, p := range r.parts {
-		if p.unlit {
+		if p.unlit || p.transparent {
 			continue
 		}
 		gl.BindVAO(p.vao)
@@ -673,7 +788,7 @@ void main() {
     vec3 color = albedo * (bounce + uSunColor * 0.9 * key) + albedo * uEmissive;
 
     float fog = clamp((length(uCamPos - vWorld) - uFogNear) / max(uFogFar - uFogNear, 1.0), 0.0, 1.0);
-    fragColor = vec4(mix(color, uFogColor, fog), 1.0);
+    fragColor = vec4(mix(color, uFogColor, fog), uTint.a);
 }
 `
 

@@ -48,52 +48,66 @@ type app struct {
 	dt       float32
 
 	// The model is fixed in the world; locomotion moves the player rig.
-	rigPos      mgl32.Vec3
-	rigYaw      float32
-	rigY        float32
-	vy          float32
-	grounded    bool
-	turnArmed   bool
-	jumpHeld    bool
-	viewPitch   float32
-	orbit       bool
-	platforms   []scene.Platform
-	fireworks   *gfx.Fireworks
-	cleared     [7]bool
-	warpAt      float64
-	warpLevel   int
-	respawnPos  mgl32.Vec3
-	respawnY    float32
-	airJumps    int
-	dashT       float32
-	dashCd      float32
-	dashDir     mgl32.Vec3
-	carryVel    mgl32.Vec3
-	carryDrag   float32
-	glideVel    mgl32.Vec3
-	glideHeld   bool
-	glideOn     bool
-	course      int
-	rings       []scene.Ring
-	ringsHit    int
-	prevZ       float32
-	inputDir    mgl32.Vec3
-	lastBoom    int
-	windGain    float32
-	windPitch   float32
-	showGoal    scene.Platform
-	showUntil   float64
-	goalNeon    scene.Platform
-	onGoal      bool
-	animals     []animal
-	balloons    []balloon
-	rng         *rand.Rand
-	dashHeld    bool
-	vrDebug     bool
-	lastDebug   float64
-	dbgStick    [2]float32
-	dbgMove     mgl32.Vec3
-	dbgYawStart float32
+	rigPos     mgl32.Vec3
+	rigYaw     float32
+	rigY       float32
+	vy         float32
+	grounded   bool
+	turnArmed  bool
+	jumpHeld   bool
+	viewPitch  float32
+	orbit      bool
+	platforms  []scene.Platform
+	fireworks  *gfx.Fireworks
+	cleared    [7]bool
+	warpAt     float64
+	warpLevel  int
+	respawnPos mgl32.Vec3
+	respawnY   float32
+	airJumps   int
+	dashT      float32
+	dashCd     float32
+	dashDir    mgl32.Vec3
+	carryVel   mgl32.Vec3
+	carryDrag  float32
+	glideVel   mgl32.Vec3
+	glideHeld  bool
+	glideOn    bool
+	course     int
+	rings      []scene.Ring
+	ringsHit   int
+	prevZ      float32
+	inputDir   mgl32.Vec3
+	lastBoom   int
+	windGain   float32
+	windPitch  float32
+	showGoal   scene.Platform
+	showUntil  float64
+	goalNeon   scene.Platform
+	onGoal     bool
+	animals    []animal
+	balloons   []balloon
+	// Glass coaster: unlocked after clearing course 6, boarded at the south gate.
+	coasterPath     *scene.CoasterPath
+	coasterCar      int
+	coasterUnlocked bool
+	riding          bool
+	rideS, rideV    float32
+	rideT           float32
+	rideThrottle    float32
+	rideBraking     bool
+	rideStopped     bool
+	rideStopAt      float64
+	rideModel       mgl32.Mat4
+	coasterCd       float64
+	finished        bool
+	rng             *rand.Rand
+	dashHeld        bool
+	vrDebug         bool
+	lastDebug       float64
+	dbgStick        [2]float32
+	dbgMove         mgl32.Vec3
+	dbgYawStart     float32
 }
 
 // defaultWindowMSAA keeps the desktop window antialiased, except on arm64:
@@ -122,6 +136,8 @@ func main() {
 	winMSAA := flag.Int("win-msaa", defaultWindowMSAA(), "window framebuffer MSAA samples (0 disables)")
 	vrDebug := flag.Bool("vr-debug", false, "log controller input and teleport aiming once per second")
 	orbitCam := flag.Bool("orbit", false, "desktop only: use the orbit preview camera instead of following the player")
+	coasterStart := flag.Bool("coaster", false, "debug: start at the south-gate coaster station with it unlocked")
+	coasterAt := flag.Float64("coaster-at", 0, "debug: start the coaster ride at this track distance in metres")
 	flag.Parse()
 
 	// The binding ships GLFW 3.3 statically, which only knows the X11 backend.
@@ -204,6 +220,31 @@ func main() {
 	a.rng = rand.New(rand.NewSource(20261116))
 	a.spawnAnimals()
 	a.spawnBalloons()
+	a.coasterPath = scene.Coaster()
+	a.coasterCar = -1
+	if a.renderer != nil {
+		if car, err := a.renderer.AddProp(scene.CoasterCar()); err == nil {
+			a.coasterCar = car
+		} else {
+			log.Printf("coaster car: %v", err)
+		}
+	}
+	a.rideModel = mgl32.Ident4()
+	if *coasterStart {
+		a.coasterUnlocked = true
+		a.finished = true
+		a.course = 6
+		a.cleared[6] = true
+		a.rigPos = mgl32.Vec3{0, 0, 2}
+		a.rigY = 0
+		a.rigYaw = math.Pi
+		a.respawnPos = a.rigPos
+		a.respawnY = 0
+		log.Printf("coaster debug start: walk south along the platform to board")
+		if *coasterAt > 0 {
+			a.startCoaster(float32(*coasterAt))
+		}
+	}
 
 	if *startLevel != 1 {
 		if *startLevel < 1 || *startLevel >= len(courseSpawns) {
@@ -304,19 +345,26 @@ func main() {
 				a.loggedVR = true
 				a.logVRTracking()
 			}
-			a.updateFromController(a.dt)
-		} else {
-			a.updateDesktop(a.dt)
 		}
-		a.updatePhysics(a.dt)
-		a.checkGoal()
-		a.updateWarp()
+		if a.riding {
+			a.updateCoaster(a.dt)
+		} else {
+			if a.vrActive {
+				a.updateFromController(a.dt)
+			} else {
+				a.updateDesktop(a.dt)
+			}
+			a.updatePhysics(a.dt)
+			a.checkGoal()
+			a.updateWarp()
+			a.checkCoasterBoard()
+		}
 		a.updateFireworks(glfw.GetTime())
 		a.updateGoalNeon()
 		a.updateAudio(a.dt)
 		a.updateAnimals(a.dt)
 		a.pushAnimals()
-		a.pushBalloons(float32(glfw.GetTime()))
+		a.pushProps(float32(glfw.GetTime()))
 		if a.fireworks != nil {
 			a.fireworks.Update(a.dt)
 		}
@@ -772,12 +820,19 @@ func (a *app) pushAnimals() {
 	a.renderer.SetCritters(draws)
 }
 
-// pushBalloons hands the current drift poses to the renderer.
-func (a *app) pushBalloons(t float32) {
-	if a.renderer == nil || len(a.balloons) == 0 {
+// pushProps hands the drifting balloons and the coaster car to the renderer.
+func (a *app) pushProps(t float32) {
+	if a.renderer == nil {
 		return
 	}
-	draws := make([]gfx.PropDraw, 0, len(a.balloons))
+	draws := make([]gfx.PropDraw, 0, len(a.balloons)+1)
+	if a.coasterCar >= 0 && a.coasterPath != nil {
+		m := a.rideModel
+		if !a.riding {
+			m = coasterModel(a.coasterPath.At(0))
+		}
+		draws = append(draws, gfx.PropDraw{Mesh: a.coasterCar, Matrix: m, MatrixSet: true, Transparent: true, Alpha: 0.35})
+	}
 	for _, b := range a.balloons {
 		pos, yaw, roll, pitch := b.spot.At(t)
 		draws = append(draws, gfx.PropDraw{
@@ -788,7 +843,195 @@ func (a *app) pushBalloons(t float32) {
 			Pitch: pitch,
 		})
 	}
-	a.renderer.SetProps(draws)
+	if len(draws) > 0 {
+		a.renderer.SetProps(draws)
+	}
+}
+
+// coasterModel turns a track pose into the car/seat frame: X right, Y up and
+// Z backwards along the tangent (models are authored facing -Z).
+func coasterModel(p scene.CoasterPose) mgl32.Mat4 {
+	var m mgl32.Mat4
+	m[0], m[1], m[2] = p.Right[0], p.Right[1], p.Right[2]
+	m[4], m[5], m[6] = p.Up[0], p.Up[1], p.Up[2]
+	m[8], m[9], m[10] = -p.Tangent[0], -p.Tangent[1], -p.Tangent[2]
+	m[12] = p.Pos[0] + p.Up[0]*0.12
+	m[13] = p.Pos[1] + p.Up[1]*0.12
+	m[14] = p.Pos[2] + p.Up[2]*0.12
+	m[15] = 1
+	return m
+}
+
+// checkCoasterBoard starts a lap when an unlocked coaster and the player are
+// both at the south-gate station.
+func (a *app) checkCoasterBoard() {
+	if a.riding || !a.coasterUnlocked || a.coasterPath == nil || !a.grounded {
+		return
+	}
+	if glfw.GetTime() < a.coasterCd {
+		return
+	}
+	p := scene.CoasterStationPoint()
+	dx, dz := a.rigPos[0]-p[0], a.rigPos[2]-p[2]
+	if dx*dx+dz*dz > 2.4*2.4 || absf(a.rigY) > 1.2 {
+		return
+	}
+	a.startCoaster(0)
+}
+
+// startCoaster puts the player in the car at track distance s.
+func (a *app) startCoaster(s float32) {
+	if a.coasterPath == nil {
+		return
+	}
+	a.riding = true
+	a.rideS, a.rideV, a.rideT = s, 18, 0
+	a.rideBraking, a.rideStopped, a.rideStopAt = false, false, 0
+	pose := a.coasterPath.At(s)
+	a.rideModel = coasterModel(pose)
+	a.rigPos = mgl32.Vec3{pose.Pos[0], pose.Pos[1], pose.Pos[2]}
+	a.rigY = pose.Pos[1]
+	a.rigYaw = wrapAngle(float32(math.Atan2(float64(-pose.Tangent[0]), float64(-pose.Tangent[2]))))
+	a.vy = 0
+	a.grounded = true
+	log.Printf("coaster: boarding at %.0f m of %.0f m glass track", s, a.coasterPath.Length())
+}
+
+// readRideThrottle reads the left stick's forward/back axis (or W/S on the
+// desktop) while riding. Positive accelerates, negative brakes.
+func (a *app) readRideThrottle() float32 {
+	if a.vrActive {
+		if act, ok := vr.ReadActions(); ok {
+			return act.MoveY
+		}
+		if _, st, ok := vr.Controller(vr.LeftHand); ok {
+			return st.AxisY
+		}
+		return 0
+	}
+	if a.win == nil {
+		return 0
+	}
+	var t float32
+	if a.win.GetKey(glfw.KeyW) == glfw.Press || a.win.GetKey(glfw.KeyUp) == glfw.Press {
+		t++
+	}
+	if a.win.GetKey(glfw.KeyS) == glfw.Press || a.win.GetKey(glfw.KeyDown) == glfw.Press {
+		t--
+	}
+	return t
+}
+
+// updateCoaster advances the car along the track. Gravity along the slope
+// speeds it up on descents and slows it on climbs; the stick's forward/back
+// axis adds throttle, with no upper speed cap.
+func (a *app) updateCoaster(dt float32) {
+	if a.coasterPath == nil {
+		return
+	}
+	if a.rideStopped {
+		if glfw.GetTime() >= a.rideStopAt+0.8 {
+			a.finishCoaster()
+		}
+		return
+	}
+	prevThrottle := a.rideThrottle
+	a.rideThrottle = a.readRideThrottle()
+	if a.rideThrottle > 0.25 && prevThrottle <= 0.25 {
+		audio.Play(audio.Accel, 0.7)
+	}
+	if a.rideThrottle < -0.25 && prevThrottle >= -0.25 {
+		audio.Play(audio.Brake, 0.7)
+	}
+	pose := a.coasterPath.At(a.rideS)
+	// Forced smooth braking for the final stretch: target = sqrt(2*a*remain),
+	// so the car reaches zero exactly at the gate even from a high speed.
+	const stopDecel = float32(2.2)
+	remaining := a.coasterPath.Length() - a.rideS
+	v := a.rideV
+	braking := remaining < 100+a.rideV*a.rideV/(2*stopDecel)
+	if braking {
+		if !a.rideBraking {
+			a.rideBraking = true
+			audio.Play(audio.Brake, 0.8)
+		}
+		v = brakeSpeed(v, remaining, stopDecel)
+	} else {
+		a.rideBraking = false
+		minV := float32(14)
+		if a.rideS < 480 {
+			minV = 18 // the climb out of the station is a lift, not a stall
+		}
+		v = advanceRideSpeed(a.rideV, pose.Tangent[1], a.rideThrottle, minV, dt)
+	}
+	next := a.rideS + v*dt
+	if next >= a.coasterPath.Length() || (remaining < 0.2 && v < 0.6) {
+		a.rideS = a.coasterPath.Length()
+		a.rideV = 0
+		a.rideStopped = true
+		a.rideStopAt = glfw.GetTime()
+		return
+	}
+	a.rideS = next
+	a.rideV = v
+	a.rideT += dt
+	pose = a.coasterPath.At(next)
+	a.rideModel = coasterModel(pose)
+	a.rigPos = mgl32.Vec3{pose.Pos[0], pose.Pos[1], pose.Pos[2]}
+	a.rigY = pose.Pos[1]
+	a.rigYaw = wrapAngle(float32(math.Atan2(float64(-pose.Tangent[0]), float64(-pose.Tangent[2]))))
+}
+
+// advanceRideSpeed applies gravity along the slope, drag and the player's
+// throttle. There is deliberately no upper clamp: holding forward keeps
+// accelerating until drag matches the input.
+func advanceRideSpeed(v, tangentY, throttle, minV, dt float32) float32 {
+	v += (-tangentY*gravity*1.15 - 0.002*v*absf(v)) * dt
+	if throttle > 0 {
+		v += throttle * 18 * dt
+	} else if throttle < 0 {
+		v += throttle * 24 * dt
+	}
+	if v < minV {
+		v = minV
+	}
+	return v
+}
+
+// brakeSpeed caps speed against the distance left so the car stops smoothly
+// at the gate: target = sqrt(2*a*remaining).
+func brakeSpeed(v, remaining, decel float32) float32 {
+	if remaining <= 0 {
+		return 0
+	}
+	target := float32(math.Sqrt(float64(2 * decel * remaining)))
+	if v > target {
+		return target
+	}
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
+// finishCoaster puts the player back on the station deck.
+func (a *app) finishCoaster() {
+	a.riding = false
+	a.rideS, a.rideV, a.rideT = 0, 0, 0
+	a.rideBraking, a.rideStopped, a.rideStopAt = false, false, 0
+	a.rideModel = mgl32.Ident4()
+	// Step off a few metres north of the car, outside the boarding radius, so
+	// the ride does not restart by itself while the player stands there.
+	a.rigPos = mgl32.Vec3{0, 0, 2}
+	a.rigY = 0
+	a.rigYaw = 0 // face north, back towards the plaza
+	a.prevZ = a.rigPos[2]
+	a.vy = 0
+	a.grounded = true
+	a.airJumps = 1
+	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
+	a.coasterCd = glfw.GetTime() + 3
+	log.Printf("coaster: lap complete")
 }
 
 func (a *app) updateDesktop(dt float32) {
@@ -1213,7 +1456,13 @@ func (a *app) updateAudio(dt float32) {
 	}
 
 	target, pitch := float32(0), float32(1)
-	if a.gliding() {
+	if a.riding {
+		target = 0.08 + 0.006*a.rideV
+		if target > 0.30 {
+			target = 0.30
+		}
+		pitch = 1.0 + 0.012*a.rideV
+	} else if a.gliding() {
 		speed := glideSpeed + a.carryVel.Len()
 		target = 0.06 + 0.014*speed
 		if target > 0.28 {
@@ -1497,14 +1746,31 @@ func (a *app) checkGoal() {
 			a.showGoal = p
 			a.showUntil = glfw.GetTime() + showSeconds
 			log.Printf("level %d clear: fireworks and applause over the goal platform", p.Level)
-			if next := p.Level + 1; next < len(courseSpawns) {
+			if a.scheduleNext(p.Level) {
 				a.warpAt = glfw.GetTime() + warpDelay
-				a.warpLevel = next
-				log.Printf("level %d opens in %.0fs", next, float64(warpDelay))
 			}
 			return
 		}
 	}
+}
+
+// scheduleNext decides what happens after a course is cleared: the next course
+// opens, or the sixth goal sends the player back to the plaza and unlocks the
+// glass coaster at the south gate.
+func (a *app) scheduleNext(level int) bool {
+	if level == 6 {
+		a.finished = true
+		a.coasterUnlocked = true
+		a.warpLevel = 0
+		log.Printf("all courses cleared: glass coaster unlocked at the south gate; returning to the plaza")
+		return true
+	}
+	if next := level + 1; next < len(courseSpawns) {
+		a.warpLevel = next
+		log.Printf("level %d opens in %.0fs", next, float64(warpDelay))
+		return true
+	}
+	return false
 }
 
 // courseSpawns[N] is where course N begins. Course 1 starts on the plaza
@@ -1527,6 +1793,30 @@ func (a *app) updateWarp() {
 		return
 	}
 	a.warpAt = 0
+	a.applyWarp()
+}
+
+// applyWarp moves the rig to the pending warp target (the plaza after the last
+// course). It is separate from the timer so tests can call it directly.
+func (a *app) applyWarp() {
+	if a.warpLevel == 0 {
+		// The sixth goal sends the player home to the plaza, where the glass
+		// coaster waits just outside the south gate.
+		a.rigPos = mgl32.Vec3{0, 0, 0}
+		a.rigY = 0
+		a.rigYaw = wrapAngle(math.Pi - a.headYaw())
+		a.viewPitch = 0
+		a.vy = 0
+		a.grounded = true
+		a.prevZ = a.rigPos[2]
+		a.airJumps = 1
+		a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
+		a.course = 6
+		a.respawnPos = a.rigPos
+		a.respawnY = 0
+		log.Printf("returned to the plaza: walk out the south gate to board the coaster")
+		return
+	}
 	spawn := courseSpawns[a.warpLevel]
 	a.course = a.warpLevel
 	log.Printf("level %d unlocks: %s", a.course, unlocksAt(a.course))
@@ -1599,6 +1889,9 @@ func (a *app) aimDirection(world mgl32.Mat4) mgl32.Vec3 {
 
 // player is the rig transform applied to the tracked head pose.
 func (a *app) player() mgl32.Mat4 {
+	if a.riding {
+		return a.rideModel
+	}
 	return mgl32.Translate3D(a.rigPos[0], a.rigY, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
 }
 
@@ -1675,6 +1968,11 @@ func (a *app) renderWindow() {
 func (a *app) windowCamera() (mgl32.Mat4, mgl32.Vec3, float32) {
 	if a.orbitCamera() {
 		return a.cam.View(), a.cam.Eye(), float32(55 * math.Pi / 180)
+	}
+	if a.riding {
+		m := a.player().Mul4(mgl32.Translate3D(0, 1.65, 0))
+		eye := m.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
+		return m.Inv(), eye, float32(75 * math.Pi / 180)
 	}
 	if a.vrActive {
 		if head, ok := vr.Pose(0); ok {

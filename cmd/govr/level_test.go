@@ -1282,3 +1282,44 @@ func TestFlyersStayOffTheWater(t *testing.T) {
 		}
 	}
 }
+
+// TestSixthGoalUnlocksTheCoaster pins the reward: clearing course 6 sends the
+// player home and opens the glass coaster at the south gate.
+func TestSixthGoalUnlocksTheCoaster(t *testing.T) {
+	a := testApp()
+	a.scheduleNext(6)
+	if !a.coasterUnlocked {
+		t.Fatal("south-gate coaster did not unlock")
+	}
+	if !a.finished {
+		t.Fatal("the run is not marked finished")
+	}
+	if a.warpLevel != 0 {
+		t.Fatalf("warp target %d, want the plaza", a.warpLevel)
+	}
+}
+
+// TestFifthGoalStillOpensTheLastCourse keeps the earlier courses unchanged.
+func TestFifthGoalStillOpensTheLastCourse(t *testing.T) {
+	a := testApp()
+	a.scheduleNext(5)
+	if a.warpLevel != 6 {
+		t.Fatalf("warp target %d, want course 6", a.warpLevel)
+	}
+	if a.coasterUnlocked {
+		t.Fatal("coaster unlocked before the sixth goal")
+	}
+}
+
+// TestFinalWarpReturnsToThePlaza checks the landing spot and facing direction.
+func TestFinalWarpReturnsToThePlaza(t *testing.T) {
+	a := testApp()
+	a.warpLevel = 0
+	a.rigPos = mgl32.Vec3{40, 20, -100}
+	a.rigY = 10
+	a.applyWarp()
+	if a.rigPos != (mgl32.Vec3{0, 0, 0}) || a.rigY != 0 {
+		t.Fatalf("landed at %v y=%.1f, want the plaza centre", a.rigPos, a.rigY)
+	}
+
+}

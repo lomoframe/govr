@@ -23,9 +23,11 @@ const (
 	Landing
 	Boost
 	Cheer
+	Accel
+	Brake
 )
 
-const clipCount = 4
+const clipCount = 6
 
 var (
 	ready   bool
@@ -51,6 +53,8 @@ func Init() error {
 	buffers[Boost] = upload(synthBoost(rng))
 	wind := upload(synthWind(rng))
 	buffers[Cheer] = upload(synthCheer())
+	buffers[Accel] = upload(synthAccel(rng))
+	buffers[Brake] = upload(synthBrake(rng))
 
 	C.govr_audio_wind_buffer(wind)
 	C.govr_audio_wind(0, 1)

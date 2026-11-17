@@ -59,6 +59,26 @@ func Plaza() *Scene {
 		}
 	}
 
+	// Extend the plaza paving through the south gate to the coaster boarding
+	// strip. Same tile pattern as the floor, with no separate pad.
+	for gx := float32(-2.3); gx < 2.3; gx += tile {
+		for gz := float32(12.6); gz < 18.2; gz += tile {
+			px := center[0] + gx + tile/2
+			pz := center[2] + gz + tile/2
+			hash := float32((int(gx*100)*73856093^int(gz*100)*19349663)&1023) / 1023
+			tint := shade(stone, 0.88+0.16*hash)
+			h := tile/2 - gap
+			y := float32(0.002)
+			ground.quad(
+				[3]float32{px - h, y, pz - h},
+				[3]float32{px - h, y, pz + h},
+				[3]float32{px + h, y, pz + h},
+				[3]float32{px + h, y, pz - h},
+				tint,
+			)
+		}
+	}
+
 	// --- outer wall, gates and towers --------------------------------------
 	segAngle := float32(2*math.Pi) / segments
 	chord := 2 * radius * float32(math.Sin(float64(segAngle/2)))
@@ -141,6 +161,8 @@ func Plaza() *Scene {
 	}
 
 	levelParts, platforms, rings := plazaLevel(center[0], center[2])
+	coasterGlass, coasterGlow, coasterPlatforms := CoasterParts()
+	platforms = append(platforms, coasterPlatforms...)
 
 	// --- valley backdrop ----------------------------------------------------
 	// Everything below floats: the plaza and the courses hang in the sky and the
@@ -199,6 +221,8 @@ func Plaza() *Scene {
 			towers.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			fountain.mesh([4]float32{1, 1, 1, 1}, 0, false),
 			lamps.mesh([4]float32{1, 1, 1, 1}, 0.85, false),
+			coasterGlow,
+			coasterGlass,
 		}, levelParts...),
 		Platforms: platforms,
 		Panorama:  valleyPanorama(),

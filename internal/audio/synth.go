@@ -237,6 +237,50 @@ func synthCheer() []float32 {
 	return pcm
 }
 
+// synthAccel is the short rising whoosh when the rider pushes the throttle
+// forward: a rising whine under brightening filtered noise.
+func synthAccel(r *noise) []float32 {
+	const dur = float32(0.45)
+	pcm := make([]float32, samples(dur))
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		f := 120 + 520*u*u
+		whine := sinf(twoPi*f*t) * 0.22
+		lp += (0.05 + 0.25*u) * (r.next() - lp)
+		attack := u / 0.05
+		if attack > 1 {
+			attack = 1
+		}
+		env := attack * (1 - 0.25*u)
+		pcm[i] = (lp*1.1 + whine) * env
+	}
+	normalize(pcm, 0.60)
+	return pcm
+}
+
+// synthBrake is the falling hiss when the rider pulls the throttle back.
+func synthBrake(r *noise) []float32 {
+	const dur = float32(0.34)
+	pcm := make([]float32, samples(dur))
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		f := 520 - 400*u
+		lp += 0.25 * (r.next() - lp)
+		attack := u / 0.02
+		if attack > 1 {
+			attack = 1
+		}
+		env := attack * expf(-2.5*u)
+		pcm[i] = (lp*1.2 + sinf(twoPi*f*t)*0.18) * env
+	}
+	normalize(pcm, 0.55)
+	return pcm
+}
+
 // loopify cross-fades the tail into the head so the buffer loops without a
 // click.
 func loopify(buf []float32, fade int) {

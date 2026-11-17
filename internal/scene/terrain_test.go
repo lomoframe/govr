@@ -12,7 +12,7 @@ func TestValleyStaysClearOfThePlaza(t *testing.T) {
 	// plaza floor (y=0), so nothing can poke up through the paving.
 	found := 0
 	for _, p := range sc.Parts {
-		if p.FogFar == 0 {
+		if p.FogFar == 0 || p.Coaster {
 			continue
 		}
 		found++
