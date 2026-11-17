@@ -25,7 +25,9 @@ var signFontLogged bool
 const signFontPx = 24
 
 // addSign plants a signpost at (cx, baseY, cz). The board faces +Z rotated by
-// yaw; lines are drawn top to bottom in the ink colour.
+// yaw; lines are drawn top to bottom in the ink colour. The board itself shares
+// the emissive batch with its lettering, so a sign that faces away from the sun
+// is just as readable as one in full light.
 func addSign(rock, glow *builder, cx, baseY, cz, yaw float32, lines []string) {
 	addSignSized(rock, glow, cx, baseY, cz, yaw, 1.25, 0.72, lines)
 }
@@ -38,8 +40,8 @@ func addSignSized(rock, glow *builder, cx, baseY, cz, yaw, boardW, boardH float3
 	boardCY := baseY + postH + boardH/2 - 0.04
 
 	rock.box([3]float32{cx, baseY + postH/2, cz}, [3]float32{0.13, postH, 0.13}, yaw, levelColors.woodDark)
-	rock.box([3]float32{cx, boardCY, cz}, [3]float32{boardW + 0.08, boardH + 0.08, boardT - 0.03}, yaw, levelColors.woodDark)
-	rock.box([3]float32{cx, boardCY, cz}, [3]float32{boardW, boardH, boardT}, yaw, levelColors.wood)
+	glow.box([3]float32{cx, boardCY, cz}, [3]float32{boardW + 0.08, boardH + 0.08, boardT - 0.03}, yaw, levelColors.woodDark)
+	glow.box([3]float32{cx, boardCY, cz}, [3]float32{boardW, boardH, boardT}, yaw, levelColors.wood)
 
 	// Rasterise every line first so one scale fits them all.
 	lines2 := make([]font.Line, 0, len(lines))
