@@ -197,10 +197,10 @@ func TestLandingSurfaces(t *testing.T) {
 	}
 }
 
-// TestFallLandsThenJumpReturns drops the rig off the bridge and checks the rule
-// for the now-walkable landscape: it lands on the grass and stays there — no
-// timer — until the player presses jump, which puts them back on the course.
-func TestFallLandsThenJumpReturns(t *testing.T) {
+// TestFallLandsThenYReturnsToPlaza drops the rig off the bridge and checks the
+// new escape rule: it lands on the grass and stays there, jump/dash no longer
+// teleport it, and Y returns it to the plaza centre.
+func TestFallLandsThenYReturnsToPlaza(t *testing.T) {
 	a := testApp()
 	a.rigPos = mgl32.Vec3{0, 0, -40}
 	a.grounded = false
@@ -221,36 +221,28 @@ func TestFallLandsThenJumpReturns(t *testing.T) {
 	for i := 0; i < 120*10; i++ {
 		a.updatePhysics(dt)
 	}
-	if a.rigPos[2] == scene.RespawnZ {
-		t.Fatal("respawned without a key press")
+	if a.rigPos[0] == 0 && a.rigPos[2] == 0 {
+		t.Fatal("returned to the plaza without a key press")
 	}
 
-	// Pressing jump is the way back.
+	// Jump and dash stay on the grass now.
 	a.tryJump()
-	if !a.grounded || a.rigY != 0 {
-		t.Fatalf("after jumping on the grass: grounded=%v y=%.2f", a.grounded, a.rigY)
+	if a.grounded || a.rigPos[2] == 0 {
+		t.Fatalf("jump teleported instead of hopping: grounded=%v z=%.2f", a.grounded, a.rigPos[2])
 	}
-	if a.rigPos[2] != scene.RespawnZ {
-		t.Fatalf("respawn z=%.2f, want %.2f", a.rigPos[2], scene.RespawnZ)
-	}
-}
-
-// TestDashAlsoReturnsFromTheValley covers the second way back: dash on the grass.
-func TestDashAlsoReturnsFromTheValley(t *testing.T) {
-	a := testApp()
-	a.rigPos = mgl32.Vec3{20, 0, -60}
-	a.grounded = false
-
-	const dt = 1.0 / 120
-	for i := 0; i < 120*8 && !a.grounded; i++ {
+	for i := 0; i < 120*3 && !a.grounded; i++ {
 		a.updatePhysics(dt)
 	}
-	if !a.grounded {
-		t.Fatalf("never landed: y=%.2f", a.rigY)
-	}
 	a.tryDash()
-	if a.rigPos[2] != scene.RespawnZ || a.rigY != 0 {
-		t.Fatalf("dash on the grass left the rig at (%.1f, y=%.2f)", a.rigPos[2], a.rigY)
+	if a.rigPos[0] == 0 && a.rigPos[2] == 0 {
+		t.Fatal("dash returned to the plaza")
+	}
+
+	// Y is the way back.
+	a.grounded = true
+	a.tryReturnToPlaza()
+	if !a.grounded || a.rigPos != (mgl32.Vec3{}) || a.rigY != 0 {
+		t.Fatalf("Y returned to (%v, y=%.2f), want the plaza centre", a.rigPos, a.rigY)
 	}
 }
 
@@ -805,6 +797,36 @@ func sixthCourse(t *testing.T) []scene.Platform {
 		t.Fatal("level six layout is incomplete")
 	}
 	return all[first : last+1]
+}
+
+// TestJumpBufferFiresOnLanding keeps a jump pressed just before touchdown from
+// being discarded by the frame order (input is sampled before physics).
+func TestJumpBufferFiresOnLanding(t *testing.T) {
+	a := testApp()
+	a.rigPos = mgl32.Vec3{0, 0, 0}
+	a.rigY = 0.01
+	a.grounded = false
+	a.vy = -1
+	a.jumpBuffer = jumpBufferTime
+	a.updatePhysics(0.02)
+	if a.vy <= 0 || a.grounded {
+		t.Fatalf("buffered jump did not fire: vy=%.2f grounded=%v", a.vy, a.grounded)
+	}
+}
+
+// TestDashBufferFiresAfterCooldown keeps an X press made just before the dash
+// cooldown ends instead of dropping it.
+func TestDashBufferFiresAfterCooldown(t *testing.T) {
+	a := testApp()
+	a.dashCd = 0.01
+	a.tryDash()
+	if a.dashBuffer <= 0 {
+		t.Fatal("dash press during cooldown was not buffered")
+	}
+	a.updatePhysics(0.02)
+	if a.dashT <= 0 {
+		t.Fatal("buffered dash did not start after cooldown")
+	}
 }
 
 // TestRingAcceptsLowerHalfOfHoop pins the trigger geometry: the player's body

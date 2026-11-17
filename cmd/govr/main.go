@@ -68,6 +68,8 @@ type app struct {
 	dashT       float32
 	dashCd      float32
 	dashDir     mgl32.Vec3
+	jumpBuffer  float32
+	dashBuffer  float32
 	carryVel    mgl32.Vec3
 	carryDrag   float32
 	glideVel    mgl32.Vec3
@@ -101,10 +103,12 @@ type app struct {
 	rideStopped     bool
 	rideStopAt      float64
 	rideModel       mgl32.Mat4
+	rideJumpHeld    bool
 	coasterCd       float64
 	finished        bool
 	rng             *rand.Rand
 	dashHeld        bool
+	backHeld        bool
 	vrDebug         bool
 	lastDebug       float64
 	dbgStick        [2]float32
@@ -245,6 +249,10 @@ func main() {
 		if *coasterAt > 0 {
 			a.startCoaster(float32(*coasterAt))
 		}
+	}
+
+	if a.renderer != nil {
+		a.renderer.SetCoasterVisible(a.coasterUnlocked)
 	}
 
 	if *startLevel != 1 {
@@ -513,6 +521,11 @@ const (
 	dashKeep     = 0.6
 	dashDrag     = 8.0
 	dashCooldown = 0.7
+	// A press slightly before landing or before the cooldown ends is kept for
+	// this long, so a valid input is not dropped just because it arrived one or
+	// two frames early.
+	jumpBufferTime = 0.12
+	dashBufferTime = 0.18
 	// A glide hands its speed over the same way, but with a longer slide so
 	// landing out of a glide keeps you moving.
 	glideKeep = 0.7
@@ -827,7 +840,7 @@ func (a *app) pushProps(t float32) {
 		return
 	}
 	draws := make([]gfx.PropDraw, 0, len(a.balloons)+1)
-	if a.coasterCar >= 0 && a.coasterPath != nil {
+	if a.coasterUnlocked && a.coasterCar >= 0 && a.coasterPath != nil {
 		m := a.rideModel
 		if !a.riding {
 			m = coasterModel(a.coasterPath.At(0))
@@ -888,6 +901,7 @@ func (a *app) startCoaster(s float32) {
 	a.riding = true
 	a.rideS, a.rideV, a.rideT = s, 18, 0
 	a.rideBraking, a.rideStopped, a.rideStopAt = false, false, 0
+	a.rideJumpHeld = true
 	pose := a.coasterPath.At(s)
 	a.rideModel = coasterModel(pose)
 	a.rigPos = mgl32.Vec3{pose.Pos[0], pose.Pos[1], pose.Pos[2]}
@@ -898,29 +912,29 @@ func (a *app) startCoaster(s float32) {
 	log.Printf("coaster: boarding at %.0f m of %.0f m glass track", s, a.coasterPath.Length())
 }
 
-// readRideThrottle reads the left stick's forward/back axis (or W/S on the
-// desktop) while riding. Positive accelerates, negative brakes.
-func (a *app) readRideThrottle() float32 {
+// readRideInput reads the left stick's forward/back axis (or W/S on the
+// desktop) and the jump button while riding. Positive throttle accelerates,
+// negative brakes; jump dismounts.
+func (a *app) readRideInput() (throttle float32, jump bool) {
 	if a.vrActive {
 		if act, ok := vr.ReadActions(); ok {
-			return act.MoveY
+			return act.MoveY, act.Jump
 		}
 		if _, st, ok := vr.Controller(vr.LeftHand); ok {
-			return st.AxisY
+			return st.AxisY, st.A
 		}
-		return 0
+		return 0, false
 	}
 	if a.win == nil {
-		return 0
+		return 0, false
 	}
-	var t float32
 	if a.win.GetKey(glfw.KeyW) == glfw.Press || a.win.GetKey(glfw.KeyUp) == glfw.Press {
-		t++
+		throttle++
 	}
 	if a.win.GetKey(glfw.KeyS) == glfw.Press || a.win.GetKey(glfw.KeyDown) == glfw.Press {
-		t--
+		throttle--
 	}
-	return t
+	return throttle, a.win.GetKey(glfw.KeySpace) == glfw.Press
 }
 
 // updateCoaster advances the car along the track. Gravity along the slope
@@ -930,6 +944,12 @@ func (a *app) updateCoaster(dt float32) {
 	if a.coasterPath == nil {
 		return
 	}
+	throttle, jump := a.readRideInput()
+	if jump && !a.rideJumpHeld {
+		a.dismountCoaster()
+		return
+	}
+	a.rideJumpHeld = jump
 	if a.rideStopped {
 		if glfw.GetTime() >= a.rideStopAt+0.8 {
 			a.finishCoaster()
@@ -937,7 +957,7 @@ func (a *app) updateCoaster(dt float32) {
 		return
 	}
 	prevThrottle := a.rideThrottle
-	a.rideThrottle = a.readRideThrottle()
+	a.rideThrottle = throttle
 	if a.rideThrottle > 0.25 && prevThrottle <= 0.25 {
 		audio.Play(audio.Accel, 0.7)
 	}
@@ -1015,11 +1035,31 @@ func brakeSpeed(v, remaining, decel float32) float32 {
 	return v
 }
 
+// dismountCoaster lets the player jump out of the car at any point. The car is
+// reset to the station immediately; the player keeps the current position and
+// falls or lands from there.
+func (a *app) dismountCoaster() {
+	a.riding = false
+	a.rideS, a.rideV, a.rideT = 0, 0, 0
+	a.rideBraking, a.rideStopped, a.rideStopAt = false, false, 0
+	a.rideJumpHeld = false
+	a.rideModel = mgl32.Ident4()
+	a.grounded = false
+	a.vy = jumpSpeed
+	a.airJumps = 1
+	a.jumpBuffer, a.dashBuffer = 0, 0
+	a.jumpHeld = true // the same A press must not double-jump next frame
+	a.prevZ = a.rigPos[2]
+	a.coasterCd = glfw.GetTime() + 2
+	log.Printf("coaster: jumped off at %.0f m; car reset to the station", a.rideS)
+}
+
 // finishCoaster puts the player back on the station deck.
 func (a *app) finishCoaster() {
 	a.riding = false
 	a.rideS, a.rideV, a.rideT = 0, 0, 0
 	a.rideBraking, a.rideStopped, a.rideStopAt = false, false, 0
+	a.rideJumpHeld = false
 	a.rideModel = mgl32.Ident4()
 	// Step off a few metres north of the car, outside the boarding radius, so
 	// the ride does not restart by itself while the player stands there.
@@ -1103,8 +1143,8 @@ func (a *app) debugControllers() {
 
 	if a.actionsOK {
 		act := a.lastActions
-		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v",
-			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash)
+		log.Printf("dbg actions move=(%.2f,%.2f) turn=%.2f trigger=%.2f jump=%v dash=%v back=%v",
+			act.MoveX, act.MoveY, act.TurnX, act.Trigger, act.Jump, act.Dash, act.Back)
 	} else {
 		// The manifest is not live; the raw button bits are the useful detail.
 		for _, hand := range []int{vr.LeftHand, vr.RightHand} {
@@ -1176,7 +1216,7 @@ func (a *app) updateFromController(dt float32) {
 	a.debugControllers()
 
 	var moveX, moveY, turnX float32
-	jumpPressed, dashPressed, glideHeld := false, false, false
+	jumpPressed, dashPressed, backPressed, glideHeld := false, false, false, false
 	act, actionsOK := vr.ReadActions()
 	a.actionsOK = actionsOK
 	if actionsOK {
@@ -1184,6 +1224,7 @@ func (a *app) updateFromController(dt float32) {
 		moveX, moveY = act.MoveX, act.MoveY
 		turnX = act.TurnX
 		jumpPressed, dashPressed = act.Jump, act.Dash
+		backPressed = act.Back
 		glideHeld = act.Jump // holding jump glides; B is no longer bound
 	} else {
 		// The manifest did not load (or the action set is inactive): fall back
@@ -1238,6 +1279,11 @@ func (a *app) updateFromController(dt float32) {
 		a.tryDash()
 	}
 	a.dashHeld = dashPressed
+
+	if backPressed && !a.backHeld {
+		a.tryReturnToPlaza()
+	}
+	a.backHeld = backPressed
 	a.glideHeld = glideHeld
 }
 
@@ -1338,15 +1384,11 @@ func (a *app) moveRig(move mgl32.Vec3) {
 // tryJump hops off the ground, or spends the single air jump (the double
 // jump) when the player is already airborne.
 func (a *app) tryJump() {
-	if a.grounded && a.onValleyFloor() {
-		a.respawnAtCourseStart()
-		log.Printf("waved down in the valley — back to the course start")
-		return
-	}
 	if a.grounded {
 		a.vy = jumpSpeed
 		a.grounded = false
 		a.airJumps = 1
+		a.jumpBuffer = 0
 		// Lunge forward if the player is pushing a direction on takeoff.
 		if l := a.inputDir.Len(); l > 0.5 {
 			a.setCarry(a.inputDir.Mul(jumpBoost), jumpBoostDrag)
@@ -1354,10 +1396,12 @@ func (a *app) tryJump() {
 		return
 	}
 	if !a.hasAirJump() || a.airJumps <= 0 {
+		a.jumpBuffer = jumpBufferTime
 		return
 	}
 	a.airJumps--
 	a.vy = jumpSpeed
+	a.jumpBuffer = 0
 	if a.vrDebug {
 		log.Printf("double jump at y=%.2f", a.rigY)
 	}
@@ -1366,18 +1410,17 @@ func (a *app) tryJump() {
 // tryDash starts a short forward burst along the current facing. The direction
 // is locked in so turning the head mid-dash does not curve it.
 func (a *app) tryDash() {
-	if a.grounded && a.onValleyFloor() {
-		a.respawnAtCourseStart()
-		log.Printf("waved down in the valley — back to the course start")
-		return
-	}
 	if !a.hasDash() || a.dashT > 0 || a.dashCd > 0 {
+		if a.hasDash() {
+			a.dashBuffer = dashBufferTime
+		}
 		return
 	}
 	yaw := a.facingYaw()
 	a.dashDir = mgl32.Vec3{-float32(math.Sin(float64(yaw))), 0, -float32(math.Cos(float64(yaw)))}
 	a.dashT = dashDuration
 	a.dashCd = dashCooldown
+	a.dashBuffer = 0
 	if a.vrDebug {
 		log.Printf("dash %.1f° at (%.2f, %.2f y=%.2f)", yaw*180/math.Pi, a.rigPos[0], a.rigPos[2], a.rigY)
 	}
@@ -1575,6 +1618,10 @@ func (a *app) stepDash(dt float32) {
 	if a.dashCd > 0 {
 		a.dashCd -= dt
 	}
+	if a.dashT <= 0 && a.dashCd <= 0 && a.dashBuffer > 0 {
+		a.dashBuffer = 0
+		a.tryDash()
+	}
 
 	// Carried momentum from a dash or a glide that already ended, decaying
 	// exponentially with the drag of whichever handed it over.
@@ -1643,12 +1690,60 @@ func (a *app) respawnAtCourseStart() {
 	a.grounded = true
 	a.prevZ = a.rigPos[2]
 	a.airJumps = 1
+	a.jumpBuffer, a.dashBuffer = 0, 0
 	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
+}
+
+// tryReturnToPlaza is the Y-button escape from the valley: it only applies
+// while standing on the landscape, and puts the player back at the plaza
+// centre without touching course progress or unlocked abilities.
+func (a *app) tryReturnToPlaza() {
+	if !a.grounded || !a.onValleyFloor() {
+		return
+	}
+	a.rigPos = mgl32.Vec3{0, 0, 0}
+	a.rigY = 0
+	a.rigYaw = wrapAngle(-a.headYaw())
+	a.prevZ = 0
+	a.vy = 0
+	a.grounded = true
+	a.airJumps = 1
+	a.jumpBuffer, a.dashBuffer = 0, 0
+	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
+	a.respawnPos = a.rigPos
+	a.respawnY = 0
+	log.Printf("returned to the plaza (Y)")
+}
+
+// tickInputBuffers ages the short press buffers once per physics step.
+func (a *app) tickInputBuffers(dt float32) {
+	if a.jumpBuffer > 0 {
+		a.jumpBuffer -= dt
+		if a.jumpBuffer < 0 {
+			a.jumpBuffer = 0
+		}
+	}
+	if a.dashBuffer > 0 {
+		a.dashBuffer -= dt
+		if a.dashBuffer < 0 {
+			a.dashBuffer = 0
+		}
+	}
+}
+
+// consumeJumpBuffer turns a jump pressed just before landing into a jump on the
+// landing frame instead of dropping it.
+func (a *app) consumeJumpBuffer() {
+	if a.grounded && a.jumpBuffer > 0 {
+		a.jumpBuffer = 0
+		a.tryJump()
+	}
 }
 
 // updatePhysics keeps the rig on the ground, applies gravity while airborne
 // and puts the player back at the start of the current course after a miss.
 func (a *app) updatePhysics(dt float32) {
+	a.tickInputBuffers(dt)
 	a.stepDash(dt)
 	a.checkRings()
 	if a.grounded {
@@ -1703,6 +1798,7 @@ func (a *app) updatePhysics(dt float32) {
 				audio.Play(audio.Landing, gain)
 			}
 			a.startBounce()
+			a.consumeJumpBuffer()
 			return
 		}
 	}
@@ -1755,7 +1851,7 @@ func (a *app) checkGoalAt(now float64) {
 		return
 	}
 	for _, p := range a.platforms {
-		if p.Level == 0 || a.cleared[p.Level] || !a.grounded || absf(a.rigY-p.Top) > 0.2 {
+		if p.Level == 0 || a.onGoal || a.warpAt != 0 || !a.grounded || absf(a.rigY-p.Top) > 0.2 {
 			continue
 		}
 		if absf(a.rigPos[0]-p.Center[0]) <= p.Half[0] &&
@@ -1782,6 +1878,9 @@ func (a *app) scheduleNext(level int) bool {
 	if level == 6 {
 		a.finished = true
 		a.coasterUnlocked = true
+		if a.renderer != nil {
+			a.renderer.SetCoasterVisible(true)
+		}
 		a.warpLevel = 0
 		log.Printf("all courses cleared: glass coaster unlocked at the south gate; returning to the plaza")
 		return true

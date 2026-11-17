@@ -35,11 +35,12 @@ type Renderer struct {
 		viewProj, camPos, bg int32
 	}
 
-	parts    []staticPart
-	pano     staticPart
-	panoTex  uint32
-	hasPano  bool
-	hasScene bool
+	parts          []staticPart
+	pano           staticPart
+	panoTex        uint32
+	hasPano        bool
+	hasScene       bool
+	coasterVisible bool
 
 	critters    []critterMesh
 	critterDraw []CritterDraw
@@ -66,6 +67,7 @@ type staticPart struct {
 	fogFar        float32
 	panorama      bool
 	transparent   bool
+	coaster       bool
 }
 
 // New uploads the scene and compiles the shaders. A current GL context is
@@ -199,6 +201,7 @@ func uploadStatic(part scene.Part) (staticPart, error) {
 		fogFar:      part.FogFar,
 		panorama:    part.Panorama,
 		transparent: part.Transparent,
+		coaster:     part.Coaster,
 	}
 
 	gl.BindVAO(gpu.vao)
@@ -414,6 +417,10 @@ func (r *Renderer) AddProp(part scene.Part) (int, error) {
 	return len(r.props) - 1, nil
 }
 
+// SetCoasterVisible hides the track and its glass highlights until the final
+// course has been cleared.
+func (r *Renderer) SetCoasterVisible(v bool) { r.coasterVisible = v }
+
 // SetProps replaces the runtime meshes drawn by the next Draw call.
 func (r *Renderer) SetProps(list []PropDraw) { r.propDraw = list }
 
@@ -485,7 +492,7 @@ func (r *Renderer) drawGlass(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 	r.staticProg.Float(r.staticLoc.fogFar, r.fogFar)
 	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
 	for _, p := range r.parts {
-		if !p.transparent {
+		if !p.transparent || (p.coaster && !r.coasterVisible) {
 			continue
 		}
 		gl.BindVAO(p.vao)
@@ -717,7 +724,7 @@ func (r *Renderer) drawScene(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 	r.staticProg.Vec3(r.staticLoc.camPos, camPos[0], camPos[1], camPos[2])
 
 	for _, p := range r.parts {
-		if p.unlit || p.transparent {
+		if p.unlit || p.transparent || (p.coaster && !r.coasterVisible) {
 			continue
 		}
 		gl.BindVAO(p.vao)

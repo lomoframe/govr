@@ -24,6 +24,11 @@
          "name": "/actions/govr/in/dash",
          "requirement": "mandatory",
          "type": "boolean"
+      },
+      {
+         "name": "/actions/govr/in/back",
+         "requirement": "mandatory",
+         "type": "boolean"
       }
    ],
    "action_sets": [
@@ -63,6 +68,11 @@
          "language_tag": "en_US",
          "string": "/actions/govr/in/dash",
          "localized_string": "Dash"
+      },
+      {
+         "language_tag": "en_US",
+         "string": "/actions/govr/in/back",
+         "localized_string": "Return to plaza"
       },
       {
          "language_tag": "en_US",

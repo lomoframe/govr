@@ -55,6 +55,15 @@
                },
                "mode": "button",
                "path": "/user/hand/right/input/x"
+            },
+            {
+               "inputs": {
+                  "click": {
+                     "output": "/actions/govr/in/back"
+                  }
+               },
+               "mode": "button",
+               "path": "/user/hand/right/input/y"
             }
          ]
       }

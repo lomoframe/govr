@@ -23,6 +23,7 @@ vr::VRActionHandle_t g_actTurn = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actTrigger = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actJump = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actDash = vr::k_ulInvalidActionHandle;
+vr::VRActionHandle_t g_actBack = vr::k_ulInvalidActionHandle;
 vr::VRInputValueHandle_t g_leftHand = vr::k_ulInvalidInputValueHandle;
 vr::VRInputValueHandle_t g_rightHand = vr::k_ulInvalidInputValueHandle;
 bool g_actionsReady = false;
@@ -117,6 +118,7 @@ int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
         {"/actions/govr/in/trigger", &g_actTrigger, "trigger"},
         {"/actions/govr/in/jump", &g_actJump, "jump"},
         {"/actions/govr/in/dash", &g_actDash, "dash"},
+        {"/actions/govr/in/back", &g_actBack, "back"},
         };
     if ((e = input->GetActionSetHandle("/actions/govr", &g_actionSet)) != vr::VRInputError_None) {
         snprintf(err, static_cast<size_t>(errlen), "GetActionSetHandle returned %d", static_cast<int>(e));
@@ -138,7 +140,7 @@ int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
 }
 
 int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, int *jump,
-                    int *dash) {
+                    int *dash, int *back) {
     if (move_x != nullptr) {
         *move_x = 0.0f;
     }
@@ -157,8 +159,11 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
     if (dash != nullptr) {
         *dash = 0;
     }
+    if (back != nullptr) {
+        *back = 0;
+    }
     if (!g_actionsReady || move_x == nullptr || move_y == nullptr || turn_x == nullptr ||
-        trigger == nullptr || jump == nullptr || dash == nullptr) {
+        trigger == nullptr || jump == nullptr || dash == nullptr || back == nullptr) {
         return 0;
     }
     vr::IVRInput *input = vr::VRInput();
@@ -201,6 +206,11 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
     *dash = (readDigital(input, g_actDash, handle) ||
              readDigital(input, g_actDash, g_leftHand) ||
              readDigital(input, g_actDash, g_rightHand))
+                ? 1
+                : 0;
+    *back = (readDigital(input, g_actBack, handle) ||
+             readDigital(input, g_actBack, g_leftHand) ||
+             readDigital(input, g_actBack, g_rightHand))
                 ? 1
                 : 0;
     return 1;
