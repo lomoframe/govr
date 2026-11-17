@@ -77,6 +77,7 @@ type app struct {
 	glideVel    mgl32.Vec3
 	glideHeld   bool
 	glideOn     bool
+	gliderYaw   float32
 	course      int
 	rings       []scene.Ring
 	ringsHit    int
@@ -849,12 +850,22 @@ func (a *app) pushProps(t float32) {
 		return
 	}
 	draws := make([]gfx.PropDraw, 0, len(a.balloons)+2)
+	if !a.gliding() {
+		a.gliderYaw = a.facingYaw()
+	}
 	if a.gliderMesh >= 0 && a.gliding() {
+		target := a.facingYaw()
+		delta := wrapAngle(target - a.gliderYaw)
+		blend := a.dt / 3
+		if blend > 1 {
+			blend = 1
+		}
+		a.gliderYaw = wrapAngle(a.gliderYaw + delta*blend)
 		roll := -0.18*a.dbgStick[0] + 0.03*sinf(t*2.1)
 		draws = append(draws, gfx.PropDraw{
 			Mesh:        a.gliderMesh,
 			Pos:         [3]float32{a.rigPos[0], a.rigY, a.rigPos[2]},
-			Yaw:         a.facingYaw(),
+			Yaw:         a.gliderYaw,
 			Roll:        roll,
 			Pitch:       0.04 * cosf(t*1.7),
 			DoubleSided: true,
