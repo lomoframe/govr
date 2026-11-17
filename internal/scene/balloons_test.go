@@ -10,11 +10,25 @@ import (
 // lockstep.
 func TestBalloonSpotsDriftClearOfTheCourses(t *testing.T) {
 	spots := BalloonSpots()
-	if len(spots) != 3 {
-		t.Fatalf("%d balloon spots, want 3", len(spots))
+	if len(spots) != 9 {
+		t.Fatalf("%d balloon spots, want 9", len(spots))
 	}
 	phases := map[float32]bool{}
+	solids, multis := 0, 0
 	for _, b := range spots {
+		if len(b.Colors) == 0 {
+			t.Fatalf("balloon at (%v,%v) has no palette", b.X, b.Z)
+		}
+		if len(b.Colors) == 1 {
+			solids++
+		} else {
+			multis++
+		}
+		for _, c := range b.Colors {
+			if c[0] < 0 || c[0] > 1 || c[1] < 0 || c[1] > 1 || c[2] < 0 || c[2] > 1 {
+				t.Fatalf("balloon at (%v,%v) has colour %v outside [0,1]", b.X, b.Z, c)
+			}
+		}
 		if b.Y < 50 {
 			t.Errorf("balloon at (%v,%v) sits at y=%v: too low", b.X, b.Z, b.Y)
 		}
@@ -39,6 +53,12 @@ func TestBalloonSpotsDriftClearOfTheCourses(t *testing.T) {
 	}
 	if len(phases) != len(spots) {
 		t.Fatal("balloons share a drift phase; they would move in lockstep")
+	}
+	if solids == 0 {
+		t.Fatal("no solid-colour balloon")
+	}
+	if multis < 4 {
+		t.Fatalf("only %d striped balloons; the sky needs more multi-colour ones", multis)
 	}
 }
 
