@@ -4,8 +4,10 @@
 # Usage: scripts/build-appimage.sh <amd64|arm64> [binary] [output]
 #
 # The AppImage bundles the libraries that are not part of a desktop system
-# (OpenAL, GLEW, the OpenVR client and its jsoncpp dependency for amd64). GL and
-# X11 stay on the host so the target's graphics driver is used.
+# (OpenAL, GLEW, the C++ runtime it needs and, on amd64, jsoncpp). GL and X11
+# stay on the host so the target's graphics driver is used. The OpenVR client
+# lives in usr/lib/openvr: AppRun selects it only when the host has no system
+# SteamVR copy, because the client must match the running SteamVR runtime.
 #
 # Needs mksquashfs (squashfs-tools). The small AppImage runtime is cached under
 # ~/.cache/govr-appimage and downloaded from AppImageKit on first use.
@@ -26,13 +28,15 @@ amd64)
 	runtime_arch=x86_64
 	default_bin=bin/govr
 	libdir=/usr/lib
-	libs="libopenal.so.1 libGLEW.so.2.3 libopenvr_api.so libjsoncpp.so.27"
+	extra_libdir=
+	libs="libopenal.so.1 libGLEW.so.2.3 libjsoncpp.so.27 libstdc++.so.6 libgcc_s.so.1"
 	;;
 arm64)
 	runtime_arch=aarch64
 	default_bin=bin/govr-frame
 	libdir=${SYS_ARM64:-$HOME/.local/aarch64-sysroot}/usr/lib
-	libs="libopenal.so.1 libGLEW.so.2.3 libopenvr_api.so"
+	extra_libdir=$(dirname "$(readlink -f "$(aarch64-linux-gnu-g++ -print-file-name=libstdc++.so.6)")")
+	libs="libopenal.so.1 libGLEW.so.2.3 libstdc++.so.6 libgcc_s.so.1"
 	;;
 *)
 	echo "unsupported architecture: $arch" >&2
@@ -72,19 +76,38 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 appdir=$tmp/AppDir
 squashfs=$tmp/govr.squashfs
 
-mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" \
+mkdir -p "$appdir/usr/bin" "$appdir/usr/lib/openvr" \
 	"$appdir/usr/share/applications" \
 	"$appdir/usr/share/icons/hicolor/512x512/apps"
 
 install -m 0755 "$bin" "$appdir/usr/bin/govr"
 for lib in $libs; do
-	src=$libdir/$lib
-	if [ ! -e "$src" ]; then
-		echo "missing library: $src" >&2
+	src=
+	for dir in "$libdir" "$extra_libdir"; do
+		if [ -n "$dir" ] && [ -e "$dir/$lib" ]; then
+			src=$dir/$lib
+			break
+		fi
+	done
+	if [ -z "$src" ]; then
+		echo "missing library: $lib (looked in $libdir $extra_libdir)" >&2
 		exit 1
 	fi
 	cp -L "$src" "$appdir/usr/lib/$lib"
 done
+
+openvr=
+for dir in "$libdir" "$extra_libdir"; do
+	if [ -n "$dir" ] && [ -e "$dir/libopenvr_api.so" ]; then
+		openvr=$dir/libopenvr_api.so
+		break
+	fi
+done
+if [ -z "$openvr" ]; then
+	echo "missing library: libopenvr_api.so (looked in $libdir $extra_libdir)" >&2
+	exit 1
+fi
+cp -L "$openvr" "$appdir/usr/lib/openvr/libopenvr_api.so"
 
 install -m 0644 "$icon" "$appdir/govr.png"
 install -m 0644 "$icon" "$appdir/usr/share/icons/hicolor/512x512/apps/govr.png"
@@ -110,6 +133,21 @@ cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 HERE=$(dirname "$(readlink -f "$0")")
 export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Prefer SteamVR's own client library when the host has it; the bundled copy is
+# only a fallback for machines without SteamVR. A mismatched client can start
+# but report no headset.
+have_openvr=false
+if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libopenvr_api\.so'; then
+	have_openvr=true
+fi
+for dir in /usr/lib /usr/lib64 /lib /lib64; do
+	if [ -e "$dir/libopenvr_api.so" ]; then
+		have_openvr=true
+	fi
+done
+if [ "$have_openvr" = false ]; then
+	export LD_LIBRARY_PATH="$HERE/usr/lib/openvr:$LD_LIBRARY_PATH"
+fi
 exec "$HERE/usr/bin/govr" "$@"
 EOF
 chmod 0755 "$appdir/AppRun"
