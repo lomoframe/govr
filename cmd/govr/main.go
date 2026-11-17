@@ -234,7 +234,6 @@ func main() {
 		a.coasterUnlocked = true
 		a.finished = true
 		a.course = 6
-		a.cleared[6] = true
 		a.rigPos = mgl32.Vec3{0, 0, 2}
 		a.rigY = 0
 		a.rigYaw = math.Pi
@@ -1728,8 +1727,12 @@ func (a *app) onTrampoline(x, z, y float32) bool {
 }
 
 // checkGoal starts the fireworks when the player reaches a course's goal
-// platform. Clearing level one also schedules the teleport to level two.
+// platform. Clearing level six also schedules the return to the plaza.
 func (a *app) checkGoal() {
+	a.checkGoalAt(glfw.GetTime())
+}
+
+func (a *app) checkGoalAt(now float64) {
 	if a.fireworks == nil {
 		return
 	}
@@ -1744,10 +1747,10 @@ func (a *app) checkGoal() {
 			// Three seconds of applause, whistles and whoops under the fireworks.
 			audio.Play(audio.Cheer, 0.95)
 			a.showGoal = p
-			a.showUntil = glfw.GetTime() + showSeconds
+			a.showUntil = now + showSeconds
 			log.Printf("level %d clear: fireworks and applause over the goal platform", p.Level)
 			if a.scheduleNext(p.Level) {
-				a.warpAt = glfw.GetTime() + warpDelay
+				a.warpAt = now + warpDelay
 			}
 			return
 		}

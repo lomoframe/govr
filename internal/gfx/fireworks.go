@@ -34,6 +34,7 @@ type Fireworks struct {
 	timer    float32
 	active   bool
 	origin   mgl32.Vec3
+	dir      int
 	// explosions counts burst events so the app can play a sound per burst.
 	explosions int
 }
@@ -77,6 +78,7 @@ func NewFireworks() (*Fireworks, error) {
 func (f *Fireworks) Start(origin mgl32.Vec3) {
 	f.active = true
 	f.origin = origin
+	f.dir = 0
 	f.timer = 0.05
 }
 
@@ -131,12 +133,19 @@ func (f *Fireworks) Update(dt float32) {
 
 func (f *Fireworks) launch() {
 	color := fireworkColors[f.rng.Intn(len(fireworkColors))]
-	// Bursts sit in a fan beyond the goal so a player standing on the platform
-	// does not have to crane their neck straight up.
+	// Cycle through the four sides of the goal so every course gets bursts in
+	// front of the player, not only in whatever direction the course happens to
+	// face. Keep them outside the goal disc so the player does not have to
+	// crane their neck straight up.
+	dirs := [4][2]float32{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
+	d := dirs[f.dir%len(dirs)]
+	f.dir++
+	radius := 8 + f.rng.Float32()*5
+	side := (f.rng.Float32()*2 - 1) * 4
 	pos := f.origin.Add(mgl32.Vec3{
-		(f.rng.Float32()*2 - 1) * 11,
+		d[0]*radius + d[1]*side,
 		0,
-		-4 - f.rng.Float32()*10,
+		d[1]*radius - d[0]*side,
 	})
 	f.shells = append(f.shells, shell{
 		pos:   pos,

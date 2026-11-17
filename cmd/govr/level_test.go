@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 
+	"govr/internal/gfx"
 	"govr/internal/scene"
 )
 
@@ -877,6 +878,14 @@ func TestRingsCarryThePlayerToTheGoal(t *testing.T) {
 	if absf(a.rigPos[2]-goal.Center[1]) > goal.Half[1]+0.15 {
 		t.Fatalf("landed at z=%.2f, outside the goal at %.2f", a.rigPos[2], goal.Center[1])
 	}
+
+	// Reaching this goal must arm the final celebration before the plaza warp.
+	a.fireworks = &gfx.Fireworks{}
+	a.checkGoalAt(200)
+	if !a.cleared[6] || a.showUntil == 0 {
+		t.Fatalf("level six landing did not start the show: cleared=%v until=%.1f",
+			a.cleared[6], a.showUntil)
+	}
 }
 
 // TestJumpLungesForwardOnTakeoff checks the takeoff lunge: pushing a direction
@@ -962,8 +971,9 @@ func TestAbilitiesUnlockByCourse(t *testing.T) {
 	}
 }
 
-// TestShowStopsWhenThePlayerLeaves pins the fireworks end condition: 10 s of
-// show, or leaving the goal platform (jumping straight up is fine).
+// TestShowStopsWhenThePlayerLeaves pins the fireworks end condition: the show
+// timer expires, or the player leaves the goal platform (jumping straight up is
+// fine).
 func TestShowStopsWhenThePlayerLeaves(t *testing.T) {
 	goal := scene.Platform{Center: [2]float32{0, -8}, Half: [2]float32{2, 2}, Top: 5}
 	cases := []struct {
@@ -1279,6 +1289,54 @@ func TestFlyersStayOffTheWater(t *testing.T) {
 				t.Fatalf("flyer is %.1f m from the lake centre at step %d: that is over the water (shore starts at %.1f)",
 					d, step, waterline)
 			}
+		}
+	}
+}
+
+// TestEveryGoalStartsTheCelebration guards the clear sequence for all six
+// courses. The final course is the one that previously looked silent, so it
+// must also arm the show before scheduling the plaza warp.
+func TestEveryGoalStartsTheCelebration(t *testing.T) {
+	for level := 1; level <= 6; level++ {
+		a := testApp()
+		a.fireworks = &gfx.Fireworks{}
+		a.cleared = [7]bool{}
+
+		var goal scene.Platform
+		for _, p := range a.platforms {
+			if p.Level == level {
+				goal = p
+				break
+			}
+		}
+		if goal.Level != level {
+			t.Fatalf("level %d has no goal platform", level)
+		}
+
+		a.rigPos = mgl32.Vec3{goal.Center[0], 0, goal.Center[1]}
+		a.rigY = goal.Top
+		a.grounded = true
+		a.checkGoalAt(100)
+
+		if !a.cleared[level] {
+			t.Fatalf("level %d was not marked clear", level)
+		}
+		if a.showGoal.Level != level {
+			t.Fatalf("level %d show uses goal level %d", level, a.showGoal.Level)
+		}
+		if a.showUntil != 100+showSeconds {
+			t.Fatalf("level %d show ends at %.1f, want %.1f", level, a.showUntil, 100+showSeconds)
+		}
+		if a.warpAt != 100+warpDelay {
+			t.Fatalf("level %d warp at %.1f, want %.1f", level, a.warpAt, 100+warpDelay)
+		}
+		if level == 6 {
+			if a.warpLevel != 0 || !a.coasterUnlocked {
+				t.Fatalf("level 6 did not schedule the plaza return/unlock: warp=%d unlocked=%v",
+					a.warpLevel, a.coasterUnlocked)
+			}
+		} else if a.warpLevel != level+1 {
+			t.Fatalf("level %d warp target %d, want %d", level, a.warpLevel, level+1)
 		}
 	}
 }
