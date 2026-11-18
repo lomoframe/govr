@@ -34,6 +34,10 @@ const (
 	bikeDismountKeep = 0.75
 	// How long the camera tumbles after a crash.
 	bikeFlipTime = 1.15
+	// bikeMaxLean caps the cornering roll: the first version allowed 29°, which
+	// the player found uncomfortable; a slight, clearly perceptible lean is all
+	// he wants.
+	bikeMaxLean = 0.18
 )
 
 // advanceBikeSpeed integrates throttle, brake and drag for one frame. Water
@@ -76,13 +80,14 @@ func bikeYawRate(steer, v float32) float32 {
 }
 
 // bikeLean is the cornering roll: the lateral acceleration v·ω tilted against
-// gravity. It grows with both speed and steering angle and saturates at ~29°.
+// gravity. It grows with both speed and steering angle and saturates at
+// bikeMaxLean (about 10°), which the player finds comfortable.
 func bikeLean(steer, v float32) float32 {
 	omega := bikeYawRate(steer, v)
 	if omega == 0 {
 		return 0
 	}
-	return clamp(float32(math.Atan(float64(v*omega/9.8))), -0.5, 0.5)
+	return clamp(float32(math.Atan(float64(v*omega/9.8))), -bikeMaxLean, bikeMaxLean)
 }
 
 // crashRoll eases a full 360° tumble across t in [0, 1].
@@ -296,9 +301,9 @@ func (a *app) updateBike(dt float32, now float64) bool {
 		nx, nz = a.bikePos[0], a.bikePos[2]
 		a.bikeSpeed = 0
 	}
-	if _, hit := bikeSweep(a.obstacles, a.bikePos[0], a.bikePos[2], nx, nz); hit {
+	if ob, hit := bikeSweep(a.obstacles, a.bikePos[0], a.bikePos[2], nx, nz); hit {
 		if a.bikeSpeed > 5 {
-			a.crashBike(now)
+			a.crashBike(now, ob)
 			return true
 		}
 		// A gentle nudge into a trunk just stops the bike.
@@ -338,10 +343,16 @@ func (a *app) updateBike(dt float32, now float64) bool {
 // up after a few seconds, so the player cannot lose it permanently.
 func (a *app) updateBikeIdle(dt float32, now float64) {
 	if a.bikeFallen {
-		if now >= a.bikeRightAt {
+		a.stepFallenBike(dt)
+		if now >= a.bikeRightAt && a.bikeVY == 0 && a.bikeKnock.Len() < 0.2 {
+			// Make sure the bike did not come to rest inside a trunk: that is what
+			// used to leave it stuck against the obstacle for the next ride.
+			a.clearBikeFromObstacles()
 			a.bikeFallen = false
 			a.bikeFallRoll = 0
 			a.bikeYaw = a.bikeFallYaw
+			a.bikeKnock = mgl32.Vec3{}
+			a.bikeVY, a.bikeSpin = 0, 0
 			log.Printf("motorcycle: picked itself up at (%.1f, %.1f)", a.bikePos[0], a.bikePos[2])
 		}
 		return
@@ -388,26 +399,40 @@ func (a *app) dismountBike(now float64) {
 	log.Printf("motorcycle: jumped off at %.1f m/s", speed)
 }
 
-// crashBike separates rider and bike: the bike lies down, the rider is thrown
-// forward and the camera tumbles a full turn.
-func (a *app) crashBike(now float64) {
+// crashBike separates rider and bike: both are knocked clear of the obstacle,
+// the bike tumbles through the air and lies down, the rider is thrown and the
+// camera tumbles a full turn.
+func (a *app) crashBike(now float64, ob scene.Obstacle) {
 	speed := a.bikeSpeed
 	fwd := mgl32.Vec3{-sinf(a.bikeYaw), 0, -cosf(a.bikeYaw)}
 	side := float32(1)
 	if a.bikeSteer < 0 {
 		side = -1
 	}
+	// Fly away from whatever was hit. Without this the bike stopped at the trunk
+	// and stayed lying inside its collision circle, so the next ride crashed on
+	// the spot without even moving.
+	away := mgl32.Vec3{a.bikePos[0] - ob.X, 0, a.bikePos[2] - ob.Z}
+	if away.Len() < 0.01 {
+		away = fwd.Mul(-1)
+	}
+	away = away.Normalize()
+
 	a.bikeRiding = false
 	a.bikeJumpHeld = true
 	a.bikeFallen = true
 	a.bikeSpeed = 0
 	a.bikeFallRoll = side * 1.45
 	a.bikeFallYaw = wrapAngle(a.bikeYaw + side*0.6)
-	a.bikeRightAt = now + 3.5
+	a.bikeKnock = away.Mul(5 + speed*0.28)
+	a.bikeVY = 2.5 + speed*0.18
+	a.bikeSpin = side * (3 + speed*0.15)
+	a.bikeRightAt = now + 4.0
 	a.rigY = a.bikePos[1]
 	a.grounded = false
 	a.vy = 2.6 + minf(2.4, speed*0.12)
-	a.setCarry(fwd.Mul(speed*0.85), 1.1)
+	// The rider is bounced away from the obstacle too, not forward through it.
+	a.setCarry(away.Mul(speed*0.85), 1.1)
 	a.airJumps = 1
 	a.jumpBuffer, a.dashBuffer = 0, 0
 	a.crashFlipT = bikeFlipTime
@@ -418,7 +443,68 @@ func (a *app) crashBike(now float64) {
 	if scene.ValleyInWater(a.bikePos[0], a.bikePos[2]) {
 		a.emitBikeSplash(1.8)
 	}
-	log.Printf("motorcycle: crashed at %.1f m/s — rider thrown, bike down", speed)
+	log.Printf("motorcycle: crashed at %.1f m/s — rider and bike thrown clear", speed)
+}
+
+// stepFallenBike flies the crashed bike away from the obstacle and settles it on
+// the ground, spinning and tumbling as it goes.
+func (a *app) stepFallenBike(dt float32) {
+	if a.bikeKnock.Len() < 0.05 && a.bikeVY == 0 {
+		return
+	}
+	a.bikeVY -= gravity * dt
+	a.bikeKnock = a.bikeKnock.Mul(float32(math.Exp(-0.35 * float64(dt))))
+	nx := a.bikePos[0] + a.bikeKnock[0]*dt
+	nz := a.bikePos[2] + a.bikeKnock[2]*dt
+	ny := a.bikePos[1] + a.bikeVY*dt
+	top, ok := scene.ValleyTop(nx, nz)
+	if !ok {
+		// Do not throw the bike off the edge of the landscape.
+		nx, nz = a.bikePos[0], a.bikePos[2]
+		top, _ = scene.ValleyTop(nx, nz)
+		a.bikeKnock = mgl32.Vec3{}
+	}
+	if ny <= top {
+		ny = top
+		if a.bikeVY < -2.5 {
+			a.bikeVY = -a.bikeVY * 0.35
+			a.bikeKnock = a.bikeKnock.Mul(0.6)
+			a.bikeSpin *= 0.7
+		} else {
+			a.bikeVY = 0
+			a.bikeKnock = a.bikeKnock.Mul(0.25)
+			if a.bikeKnock.Len() < 0.5 {
+				a.bikeKnock = mgl32.Vec3{}
+				a.bikeSpin = 0
+				a.clearBikeFromObstacles()
+			}
+		}
+	}
+	a.bikePos = mgl32.Vec3{nx, ny, nz}
+	a.bikeFallRoll = wrapAngle(a.bikeFallRoll + a.bikeSpin*dt)
+}
+
+// clearBikeFromObstacles nudges a resting bike out of any collision circle it
+// overlaps, so it can be ridden again instead of spawning inside a trunk.
+func (a *app) clearBikeFromObstacles() {
+	for i := 0; i < 8; i++ {
+		ob, hit := bikeHits(a.obstacles, a.bikePos[0], a.bikePos[2])
+		if !hit {
+			return
+		}
+		dx := a.bikePos[0] - ob.X
+		dz := a.bikePos[2] - ob.Z
+		d := float32(math.Hypot(float64(dx), float64(dz)))
+		if d < 0.01 {
+			dx, dz, d = 1, 0, 1
+		}
+		r := ob.Radius + bikeRadius + 0.4
+		a.bikePos[0] = ob.X + dx/d*r
+		a.bikePos[2] = ob.Z + dz/d*r
+		if top, ok := scene.ValleyTop(a.bikePos[0], a.bikePos[2]); ok {
+			a.bikePos[1] = top
+		}
+	}
 }
 
 // updateViewFlip drives the crash tumble; it is inert otherwise.

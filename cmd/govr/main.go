@@ -120,6 +120,9 @@ type app struct {
 	bikePrevBrake float32
 	bikeSplashT   float32
 	bikeStartedAt float64
+	bikeKnock     mgl32.Vec3
+	bikeVY        float32
+	bikeSpin      float32
 	bikeSplash    *gfx.Splash
 	obstacles     []scene.Obstacle
 	startleCd     float64

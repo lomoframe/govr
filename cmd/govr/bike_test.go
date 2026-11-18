@@ -89,8 +89,8 @@ func TestBikeLeanGrowsWithSpeedAndSteering(t *testing.T) {
 	}
 	for _, v := range []float32{1, 5, 12, 24} {
 		for _, s := range []float32{-1, -0.5, 0.5, 1} {
-			if l := bikeLean(s, v); l < -0.5001 || l > 0.5001 {
-				t.Fatalf("lean %.2f at v=%.0f steer=%.1f outside ±0.5 rad", l, v, s)
+			if l := bikeLean(s, v); l < -bikeMaxLean-0.001 || l > bikeMaxLean+0.001 {
+				t.Fatalf("lean %.2f at v=%.0f steer=%.1f outside ±%.2f rad", l, v, s, bikeMaxLean)
 			}
 		}
 	}
@@ -197,9 +197,11 @@ func TestBikeCrashThrowsRiderOff(t *testing.T) {
 	a.rigPos = a.bikePos
 	a.rigY = top
 
+	now := 100.0
 	left := false
 	for i := 0; i < 60 && !left; i++ {
-		left = a.updateBike(1.0/60, 100+float64(i)/60)
+		now += 1.0 / 60
+		left = a.updateBike(1.0/60, now)
 	}
 	if !left {
 		t.Fatalf("the bike never reached the trunk")
@@ -218,6 +220,28 @@ func TestBikeCrashThrowsRiderOff(t *testing.T) {
 	}
 	if a.crashFlipT <= 0 {
 		t.Fatalf("no camera tumble was armed")
+	}
+	if a.bikeKnock.Len() < 3 {
+		t.Fatalf("the bike was not thrown clear of the trunk: knock %.1f m/s", a.bikeKnock.Len())
+	}
+	if a.bikeVY <= 0 {
+		t.Fatalf("the bike was not lifted off the ground: vy=%.2f", a.bikeVY)
+	}
+
+	// Let the bike fly, land, settle and right itself; it must end up clear of
+	// the trunk so the player can ride it again.
+	for i := 0; i < 900; i++ {
+		now += 1.0 / 60
+		a.updateBikeIdle(1.0/60, now)
+	}
+	if a.bikeFallen {
+		t.Fatalf("the bike never picked itself up")
+	}
+	if _, hit := bikeHits(a.obstacles, a.bikePos[0], a.bikePos[2]); hit {
+		t.Fatalf("the bike came to rest inside the trunk at (%.1f, %.1f)", a.bikePos[0], a.bikePos[2])
+	}
+	if d := float32(math.Hypot(float64(a.bikePos[0]-13), float64(a.bikePos[2]+4.2))); d < 1.5 {
+		t.Fatalf("the bike only ended %.1f m from the trunk", d)
 	}
 
 	a.updateViewFlip(0.25)
