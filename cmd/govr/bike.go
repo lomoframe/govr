@@ -24,11 +24,11 @@ const (
 	bikeAccel    = 8.5  // m/s² at full throttle
 	bikeBrake    = 16.0 // m/s² at full brake
 	bikeRadius   = 0.55 // collision footprint around the bike
-	bikeSeatDrop = 0.45 // the rig sinks this much so the view sits at seat height
-	// bikeSeatBack is how far the rider's eyes sit behind the bike's centre;
-	// the player asked for the view a little further forward, so it is only a
-	// hand's width behind the tank now.
-	bikeSeatBack  = 0.10
+	bikeSeatDrop = 0.25 // the rig sinks this much so the view sits at seat height
+	// bikeSeatBack is how far the rider's eyes sit behind the bike's centre.
+	// The player asked for the seat to be higher and a little further forward:
+	// the eyes are now over the tank rather than behind it.
+	bikeSeatBack  = 0.0
 	bikeMountDist = 2.0
 	// Leaving the seat keeps most of the bike's speed, like the coaster jump.
 	bikeDismountKeep = 0.75
