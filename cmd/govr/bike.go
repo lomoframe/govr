@@ -193,7 +193,17 @@ func (a *app) checkBikeBoard(now float64) {
 		return
 	}
 	dx, dz := a.rigPos[0]-a.bikePos[0], a.rigPos[2]-a.bikePos[2]
-	if dx*dx+dz*dz > bikeMountDist*bikeMountDist {
+	d2 := dx*dx + dz*dz
+	if a.bikeNeedLeave {
+		// Do not silently re-board a rider who just jumped off: walk a few metres
+		// away first. Without this Y looked dead because the game had put the
+		// player back on the bike while they thought they were on foot.
+		if d2 < 3*3 {
+			return
+		}
+		a.bikeNeedLeave = false
+	}
+	if d2 > bikeMountDist*bikeMountDist {
 		return
 	}
 	if absf(a.rigY-a.bikePos[1]) > 1.4 {
@@ -204,6 +214,7 @@ func (a *app) checkBikeBoard(now float64) {
 
 func (a *app) mountBike(now float64) {
 	a.bikeRiding = true
+	a.bikeNeedLeave = false
 	a.bikeStartedAt = now
 	a.bikeSpeed = 0
 	a.bikeSteer = 0
@@ -394,6 +405,7 @@ func (a *app) dismountBike(now float64) {
 	a.jumpHeld = true // the same A press must not double-jump next frame
 	a.rigY = a.bikePos[1]
 	a.viewRoll, a.viewTilt = 0, 0
+	a.bikeNeedLeave = true
 	a.bikeCd = now + 1.8
 	a.prevZ = a.rigPos[2]
 	log.Printf("motorcycle: jumped off at %.1f m/s", speed)
@@ -438,6 +450,7 @@ func (a *app) crashBike(now float64, ob scene.Obstacle) {
 	a.crashFlipT = bikeFlipTime
 	a.crashFlipDir = side
 	a.viewTilt = 0
+	a.bikeNeedLeave = true
 	a.bikeCd = now + 2.5
 	audio.Play(audio.Crash, 1.0)
 	if scene.ValleyInWater(a.bikePos[0], a.bikePos[2]) {

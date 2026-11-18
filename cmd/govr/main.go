@@ -123,6 +123,9 @@ type app struct {
 	bikeKnock     mgl32.Vec3
 	bikeVY        float32
 	bikeSpin      float32
+	// bikeNeedLeave keeps the bike from re-boarding itself the moment the rider
+	// jumps off next to it: the player has to step away first.
+	bikeNeedLeave bool
 	bikeSplash    *gfx.Splash
 	obstacles     []scene.Obstacle
 	startleCd     float64
@@ -1261,6 +1264,13 @@ func (a *app) updateDesktop(dt float32) {
 
 	a.glideHeld = a.win.GetKey(glfw.KeyLeftControl) == glfw.Press ||
 		a.win.GetKey(glfw.KeyRightControl) == glfw.Press
+
+	// Y mirrors the controller's back button: return from the valley.
+	back := a.win.GetKey(glfw.KeyY) == glfw.Press
+	if back && !a.backHeld {
+		a.tryReturnToPlaza()
+	}
+	a.backHeld = back
 }
 
 // updateFromController drives the player rig: left stick walks, right stick
@@ -1885,11 +1895,33 @@ func (a *app) respawnAtCourseStart() {
 	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 }
 
-// tryReturnToPlaza handles Y on the valley floor: before the final course is
+// inValley reports whether the player is down in the landscape rather than on
+// the plaza or a sky course. It deliberately ignores whether they are grounded:
+// after a crash the rider is thrown through the air, and Y must still get them
+// out instead of only working on the exact landing frame.
+func (a *app) inValley() bool {
+	if a.rigY > -10 {
+		return false
+	}
+	_, ok := scene.ValleyTop(a.rigPos[0], a.rigPos[2])
+	return ok
+}
+
+// tryReturnToPlaza handles Y down in the valley: before the final course is
 // cleared it returns to the current course's start; only a fully cleared run
 // returns to the plaza centre.
 func (a *app) tryReturnToPlaza() {
-	if !a.grounded || !a.onValleyFloor() {
+	if a.riding || a.bikeRiding {
+		if a.vrDebug {
+			log.Printf("Y ignored: on a vehicle")
+		}
+		return
+	}
+	if !a.inValley() {
+		if a.vrDebug {
+			log.Printf("Y ignored: not in the valley (y=%.1f pos=(%.1f,%.1f) grounded=%v)",
+				a.rigY, a.rigPos[0], a.rigPos[2], a.grounded)
+		}
 		return
 	}
 	if !a.finished && !a.coasterUnlocked {

@@ -335,3 +335,140 @@ func TestBikeSpooksNearbyAnimalsAway(t *testing.T) {
 		t.Fatalf("a crawling bike spooked the animal")
 	}
 }
+
+// TestReturnToStartWorksWhileThrownAfterCrash: Y used to require standing
+// exactly on the valley floor, so a rider still flying away from the crash got
+// no response. It must work anywhere down in the valley, grounded or not.
+func TestReturnToStartWorksWhileThrownAfterCrash(t *testing.T) {
+	top, _ := scene.ValleyTop(13, -3)
+	a := &app{
+		rng:        rand.New(rand.NewSource(1)),
+		course:     1,
+		bikeRiding: true,
+		bikeSpeed:  14,
+		bikeYaw:    0,
+		bikePos:    mgl32.Vec3{13, top, -3},
+		obstacles:  []scene.Obstacle{{X: 13, Z: -4.2, Radius: 0.3}},
+	}
+	a.rigPos = a.bikePos
+	a.rigY = top
+	a.respawnPos = mgl32.Vec3{10.4, top, -0.6}
+	a.respawnY = top
+
+	now := 100.0
+	left := false
+	for i := 0; i < 120 && !left; i++ {
+		now += 1.0 / 60
+		left = a.updateBike(1.0/60, now)
+	}
+	if !left {
+		t.Fatalf("the bike never crashed")
+	}
+	// A few frames of falling after the throw: the rider is airborne.
+	for i := 0; i < 10; i++ {
+		a.updatePhysics(1.0 / 60)
+	}
+	if a.grounded {
+		t.Fatalf("test setup: rider already landed")
+	}
+	if !a.inValley() {
+		t.Fatalf("thrown rider reads as outside the valley: y=%.1f", a.rigY)
+	}
+	a.tryReturnToPlaza()
+	if absf(a.rigPos[0]-a.respawnPos[0]) > 0.01 ||
+		absf(a.rigPos[2]-a.respawnPos[2]) > 0.01 ||
+		absf(a.rigY-a.respawnY) > 0.01 {
+		t.Fatalf("Y did not return to the course start: pos=(%.1f, %.1f) y=%.1f",
+			a.rigPos[0], a.rigPos[2], a.rigY)
+	}
+}
+
+// TestReturnToStartAfterCrashLanding covers the same button once the rider has
+// landed and the bike is still lying somewhere behind them.
+func TestReturnToStartAfterCrashLanding(t *testing.T) {
+	top, _ := scene.ValleyTop(13, -3)
+	a := &app{
+		rng:        rand.New(rand.NewSource(1)),
+		course:     1,
+		bikeRiding: true,
+		bikeSpeed:  14,
+		bikeYaw:    0,
+		bikePos:    mgl32.Vec3{13, top, -3},
+		obstacles:  []scene.Obstacle{{X: 13, Z: -4.2, Radius: 0.3}},
+	}
+	a.rigPos = a.bikePos
+	a.rigY = top
+	a.respawnPos = mgl32.Vec3{10.4, top, -0.6}
+	a.respawnY = top
+
+	now := 100.0
+	left := false
+	for i := 0; i < 120 && !left; i++ {
+		now += 1.0 / 60
+		left = a.updateBike(1.0/60, now)
+	}
+	if !left {
+		t.Fatalf("the bike never crashed")
+	}
+	for i := 0; i < 600 && !a.grounded; i++ {
+		now += 1.0 / 60
+		a.updatePhysics(1.0 / 60)
+		a.updateBikeIdle(1.0/60, now)
+	}
+	if !a.grounded || !a.inValley() {
+		t.Fatalf("rider did not land in the valley: grounded=%v y=%.1f", a.grounded, a.rigY)
+	}
+	a.tryReturnToPlaza()
+	if absf(a.rigPos[0]-a.respawnPos[0]) > 0.01 ||
+		absf(a.rigPos[2]-a.respawnPos[2]) > 0.01 {
+		t.Fatalf("Y did not return after landing: pos=(%.1f, %.1f)", a.rigPos[0], a.rigPos[2])
+	}
+}
+
+// TestReturnToStartIgnoredOnPlaza keeps Y scoped to the valley: a player on the
+// plaza must not be teleported by it.
+func TestReturnToStartIgnoredOnPlaza(t *testing.T) {
+	a := &app{rigPos: mgl32.Vec3{0, 0, 0}, rigY: 0}
+	a.respawnPos = mgl32.Vec3{5, 0, 5}
+	a.tryReturnToPlaza()
+	if a.rigPos != (mgl32.Vec3{0, 0, 0}) {
+		t.Fatalf("Y moved the player on the plaza: %v", a.rigPos)
+	}
+}
+
+// TestBikeDoesNotReboardAfterDismount: jumping off next to the bike must not
+// put the player straight back on it. Otherwise Y (which is ignored while
+// riding) looks broken right after an accident.
+func TestBikeDoesNotReboardAfterDismount(t *testing.T) {
+	top, _ := scene.ValleyTop(13, -3)
+	a := &app{
+		rng:        rand.New(rand.NewSource(1)),
+		bikeRiding: true,
+		bikeSpeed:  0,
+		bikeYaw:    0,
+		bikePos:    mgl32.Vec3{13, top, -3},
+		bikeMesh:   0,
+	}
+	a.rigPos = a.bikePos
+	a.rigY = top
+	now := 100.0
+	a.dismountBike(now)
+	for i := 0; i < 600; i++ {
+		now += 1.0 / 60
+		a.updatePhysics(1.0 / 60)
+		a.updateBikeIdle(1.0/60, now)
+		a.checkBikeBoard(now)
+	}
+	if a.bikeRiding {
+		t.Fatalf("the rider was silently re-boarded while standing next to the bike")
+	}
+
+	// Walking away and back re-arms boarding.
+	a.rigPos[0] += 4
+	a.checkBikeBoard(now)
+	a.rigPos[0] -= 4
+	a.checkBikeBoard(now)
+	if !a.bikeRiding {
+		t.Fatalf("walking back to the bike did not board it")
+	}
+}
