@@ -34,9 +34,11 @@ const (
 	Startle
 	Ignition
 	Scream
+	Neigh
+	Hoof
 )
 
-const clipCount = 14
+const clipCount = 16
 
 var (
 	ready   bool
@@ -74,6 +76,8 @@ func Init() error {
 	buffers[Startle] = upload(synthStartle(rng))
 	buffers[Ignition] = upload(synthIgnition(rng))
 	buffers[Scream] = upload(synthScream(rng))
+	buffers[Neigh] = upload(synthNeigh(rng))
+	buffers[Hoof] = upload(synthHoof(rng))
 
 	C.govr_audio_wind_buffer(wind)
 	C.govr_audio_wind(0, 1)
@@ -128,6 +132,8 @@ func Play(clip Clip, gain float32) {
 	case Splash:
 		pitch = 0.85 + 0.3*(0.5+0.5*rng.next())
 	case Scream:
+		pitch = 0.9 + 0.2*(0.5+0.5*rng.next())
+	case Hoof:
 		pitch = 0.9 + 0.2*(0.5+0.5*rng.next())
 	}
 	C.govr_audio_play(buf, C.float(gain), C.float(pitch))

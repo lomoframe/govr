@@ -11,6 +11,7 @@ import (
 	"github.com/go-gl/glfw/v3.3/glfw"
 	"github.com/go-gl/mathgl/mgl32"
 
+	"govr/internal/audio"
 	"govr/internal/scene"
 	"govr/internal/vr"
 )
@@ -26,6 +27,10 @@ const (
 // the tracked head ends up at a rider's eye height above the saddle.
 const horseSeat = 0.95
 
+// horseRange keeps the herd well inside the meadow: the valley rim is 344 m out,
+// but running to it means the horse spends its time on empty edge ground.
+const horseRange float32 = 120
+
 // horseSpots are where the three horses wait: on the meadow east of the plaza,
 // clear of the camps and the lake.
 var horseSpots = [][2]float32{{24, -12}, {44, -28}, {4, -36}}
@@ -38,16 +43,17 @@ func (a *app) onHorse() bool {
 
 // horse is one free-running horse.
 type horse struct {
-	mesh    int
-	pos     mgl32.Vec3
-	yaw     float32
-	speed   float32
-	gait    float32
-	gaitAmp float32
-	head    float32
-	state   int
-	timer   float32
-	target  mgl32.Vec3
+	mesh      int
+	pos       mgl32.Vec3
+	yaw       float32
+	speed     float32
+	gait      float32
+	gaitAmp   float32
+	head      float32
+	state     int
+	timer     float32
+	target    mgl32.Vec3
+	hoofTimer float32
 	// Ridden heading drift: a slow turn rate changed every few seconds, so the
 	// horse runs forward with gentle curves instead of circling a waypoint.
 	turn      float32
@@ -92,7 +98,7 @@ func (a *app) pickHorseTarget(h *horse, near, far float32) mgl32.Vec3 {
 		x := h.pos[0] + sinf(ang)*r
 		z := h.pos[2] + cosf(ang)*r
 		top, ok := scene.ValleyTop(x, z)
-		if !ok || scene.ValleyInWater(x, z) {
+		if !ok || scene.ValleyInWater(x, z) || float32(math.Hypot(float64(x), float64(z+8))) > horseRange {
 			continue
 		}
 		return mgl32.Vec3{x, top, z}
@@ -135,7 +141,7 @@ func (a *app) updateWildHorse(h *horse, dt float32) {
 	case horseWalk:
 		h.head += (0 - h.head) * minf(1, 5*dt)
 		h.gaitAmp += (0.35 - h.gaitAmp) * minf(1, 6*dt)
-		a.moveHorse(h, 1.15, dt, 2.0)
+		a.moveHorse(h, 2.3, dt, 2.0)
 		if h.timer <= 0 || h.speed == 0 {
 			h.state = horseGraze
 			h.timer = 2 + a.rng.Float32()*4
@@ -143,7 +149,7 @@ func (a *app) updateWildHorse(h *horse, dt float32) {
 	case horseRun:
 		h.head += (0.05 - h.head) * minf(1, 6*dt)
 		h.gaitAmp += (0.75 - h.gaitAmp) * minf(1, 5*dt)
-		a.moveHorse(h, 7.0, dt, 1.7)
+		a.moveHorse(h, 14.0, dt, 1.7)
 		if h.timer <= 0 || h.speed == 0 {
 			h.state = horseGraze
 			h.timer = 2.5 + a.rng.Float32()*4
@@ -163,20 +169,32 @@ func (a *app) updateRiddenHorse(h *horse, dt float32) {
 	if h.state == horseRest {
 		h.head += (0.35 - h.head) * minf(1, 3*dt)
 		h.gaitAmp += (0.30 - h.gaitAmp) * minf(1, 3*dt)
-		a.moveHorseHeading(h, 1.3, dt)
+		a.moveHorseHeading(h, 2.6, dt)
 		if h.timer <= 0 {
 			h.state = horseRun
-			h.timer = 12 + a.rng.Float32()*6
+			h.timer = 45 + a.rng.Float32()*15
 		}
 	} else {
 		h.state = horseRun
 		h.head += (0.02 - h.head) * minf(1, 6*dt)
 		h.gaitAmp += (0.78 - h.gaitAmp) * minf(1, 4*dt)
-		a.moveHorseHeading(h, 9.0, dt)
+		a.moveHorseHeading(h, 18.0, dt)
 		if h.timer <= 0 {
 			h.state = horseRest
-			h.timer = 3 + a.rng.Float32()*3
+			h.timer = 0.7 + a.rng.Float32()*0.3
 		}
+	}
+
+	// Hoofbeats: one per half stride, quieter at the resting walk.
+	rate := maxf(h.speed*1.8, 1.5)
+	h.hoofTimer -= dt
+	if h.hoofTimer <= 0 {
+		gain := float32(0.34)
+		if h.state == horseRest {
+			gain = 0.22
+		}
+		audio.Play(audio.Hoof, gain)
+		h.hoofTimer = float32(math.Pi) / rate
 	}
 
 	// Camera bob: a slow cosine rather than |sin| (whose cusps felt jarring),
@@ -203,6 +221,17 @@ func (a *app) updateRiddenHorse(h *horse, dt float32) {
 // whole meadow instead of looping around a point.
 func (a *app) moveHorseHeading(h *horse, speed, dt float32) {
 	h.yaw = wrapAngle(h.yaw + h.turn*dt)
+
+	// Stay in the middle of the meadow: as the horse nears horseRange, bend the
+	// heading back toward the valley centre instead of running along the rim.
+	if r := float32(math.Hypot(float64(h.pos[0]), float64(h.pos[2]+8))); r > horseRange-30 {
+		dx := float32(0) - h.pos[0]
+		dz := float32(-8) - h.pos[2]
+		want := float32(math.Atan2(float64(-dx), float64(-dz)))
+		pull := minf(1, (r-(horseRange-30))/30) * 2.5
+		h.yaw = wrapAngle(h.yaw + wrapAngle(want-h.yaw)*minf(1, pull*dt))
+	}
+
 	fx, fz := -sinf(h.yaw), -cosf(h.yaw)
 
 	if ob, hit := bikeHits(a.obstacles, h.pos[0]+fx*3.5, h.pos[2]+fz*3.5); hit {
@@ -315,8 +344,10 @@ func (a *app) mountHorse(i int) {
 	a.horsePitch = 0
 	a.horseBob = 0
 	h.state = horseRun
-	h.timer = 12 + a.rng.Float32()*6
+	h.timer = 45 + a.rng.Float32()*15
 	h.target = a.pickHorseTarget(h, 30, 60)
+	h.hoofTimer = 0
+	audio.Play(audio.Neigh, 0.85)
 	log.Printf("horse: mounted at (%.1f, %.1f)", h.pos[0], h.pos[2])
 }
 

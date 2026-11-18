@@ -7,7 +7,7 @@
 
 #include <stdio.h>
 
-#define MAX_BUFFERS 16
+#define MAX_BUFFERS 20
 #define ONESHOT_SOURCES 8
 
 static ALCdevice *g_dev;

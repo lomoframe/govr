@@ -102,13 +102,13 @@ func TestRiddenHorseGallopsAndBobs(t *testing.T) {
 // TestRiddenHorseRunsForwardWithoutCircling: ridden, the horse should hold a
 // heading with a gentle drift and cover ground, not orbit a waypoint.
 func TestRiddenHorseRunsForwardWithoutCircling(t *testing.T) {
-	top, _ := scene.ValleyTop(0, -60)
+	top, _ := scene.ValleyTop(0, -20)
 	a := &app{
 		rng:         rand.New(rand.NewSource(1)),
 		horseRiding: 0,
 		horses: []horse{{
 			mesh:      0,
-			pos:       mgl32.Vec3{0, top, -60},
+			pos:       mgl32.Vec3{0, top, -20},
 			state:     horseRun,
 			timer:     10,
 			turn:      0.2,
@@ -159,7 +159,7 @@ func TestRiddenHorseRestsWhenTired(t *testing.T) {
 		t.Fatalf("the tired horse did not rest")
 	}
 	a.updateRiddenHorse(&a.horses[0], 1.0/60)
-	if v := a.horses[0].speed; v < 0.5 || v > 2 {
+	if v := a.horses[0].speed; v < 2.0 || v > 3.5 {
 		t.Fatalf("a resting horse should walk slowly, not stop: %.1f m/s", v)
 	}
 	if a.horses[0].gaitAmp > 0.45 {

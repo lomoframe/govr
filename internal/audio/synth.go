@@ -506,6 +506,51 @@ func synthScream(r *noise) []float32 {
 	return pcm
 }
 
+// synthNeigh is the horse's whinny when the rider climbs on: a rising then
+// falling squeal with a fast tremolo and a breathy rasp.
+func synthNeigh(r *noise) []float32 {
+	const dur = float32(1.0)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		rise := u / 0.3
+		if rise > 1 {
+			rise = 1
+		}
+		f := 520 + 380*rise - 180*u
+		vib := 1 + 0.06*sinf(twoPi*9*t)
+		attack := u / 0.02
+		if attack > 1 {
+			attack = 1
+		}
+		env := attack * expf(-1.8*u)
+		lp += 0.2 * (r.next() - lp)
+		pcm[i] = (sinf(twoPi*f*vib*t)*0.5 + sinf(twoPi*2*f*vib*t)*0.2 + lp*0.55) * env
+	}
+	normalize(pcm, 0.85)
+	return pcm
+}
+
+// synthHoof is one hoof hitting the ground: a short, dull low thud.
+func synthHoof(r *noise) []float32 {
+	const dur = float32(0.12)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		lp += 0.35 * (r.next() - lp)
+		env := expf(-9 * u)
+		pcm[i] = (sinf(twoPi*(78-20*u)*t)*0.6 + lp*1.2) * env
+	}
+	normalize(pcm, 0.70)
+	return pcm
+}
+
 // loopify cross-fades the tail into the head so the buffer loops without a
 // click.
 func loopify(buf []float32, fade int) {

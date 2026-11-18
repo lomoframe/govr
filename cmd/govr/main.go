@@ -443,6 +443,7 @@ func main() {
 
 	frame := 0
 	lastLog := 0.0
+	lastFrame := 0
 	shotFramesDone := 0
 	a.eyeShot = *eyeShot
 	for !win.ShouldClose() {
@@ -526,6 +527,10 @@ func main() {
 		win.SwapBuffers()
 		frame++
 		if t := glfw.GetTime(); t-lastLog > 5 {
+			if dt := t - lastLog; dt > 0 {
+				log.Printf("fps: %.0f (vr=%v)", float64(frame-lastFrame)/dt, a.vrActive)
+			}
+			lastFrame = frame
 			lastLog = t
 			win.SetTitle(fmt.Sprintf("govr — %.0f fps (vr=%v)", float64(frame)/t, a.vrActive))
 		}
