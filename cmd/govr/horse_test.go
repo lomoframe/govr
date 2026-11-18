@@ -238,3 +238,51 @@ func TestBikeKnocksAnAnimalFlying(t *testing.T) {
 		}
 	}
 }
+
+// TestRiddenHorseTurnsAwayFromTheLake: steering toward the valley centre at the
+// lake points across the water, which used to freeze the horse on the shore.
+// It must turn away from the lake and get back onto the meadow.
+func TestRiddenHorseTurnsAwayFromTheLake(t *testing.T) {
+	lx, lz := scene.LakeCentre()
+	startZ := lz + 40 // just outside the water, on the north shore
+	top, ok := scene.ValleyTop(lx, startZ)
+	if !ok || scene.ValleyInWater(lx, startZ) {
+		t.Fatalf("test start is not dry land")
+	}
+	a := &app{
+		rng:         rand.New(rand.NewSource(1)),
+		horseRiding: 0,
+		horses: []horse{{
+			mesh:      0,
+			pos:       mgl32.Vec3{lx, top, startZ},
+			yaw:       0, // facing -Z, straight at the lake
+			state:     horseRun,
+			timer:     10,
+			turnTimer: 10,
+		}},
+	}
+	start := a.horses[0].pos
+	stall, worstStall := 0, 0
+	for i := 0; i < 300; i++ { // 5 s
+		before := a.horses[0].pos
+		a.moveHorseHeading(&a.horses[0], 9.0, 1.0/60)
+		if a.horses[0].pos == before {
+			stall++
+			if stall > worstStall {
+				worstStall = stall
+			}
+		} else {
+			stall = 0
+		}
+		if scene.ValleyInWater(a.horses[0].pos[0], a.horses[0].pos[2]) {
+			t.Fatalf("the horse entered the lake at frame %d", i)
+		}
+	}
+	h := a.horses[0]
+	if d := float32(math.Hypot(float64(h.pos[0]-start[0]), float64(h.pos[2]-start[2]))); d < 8 {
+		t.Fatalf("the horse only moved %.1f m from the shore", d)
+	}
+	if worstStall > 30 {
+		t.Fatalf("the horse froze at the shore for %d frames", worstStall)
+	}
+}

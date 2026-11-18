@@ -248,19 +248,32 @@ func (a *app) moveHorseHeading(h *horse, speed, dt float32) {
 	nz := h.pos[2] + fz*speed*dt
 	top, ok := scene.ValleyTop(nx, nz)
 	if !ok || scene.ValleyInWater(nx, nz) {
-		// Turn back toward the middle of the meadow and try again at half pace.
-		dx := float32(0) - h.pos[0]
-		dz := float32(-8) - h.pos[2]
-		want := float32(math.Atan2(float64(-dx), float64(-dz)))
-		h.yaw = wrapAngle(h.yaw + wrapAngle(want-h.yaw)*minf(1, 2.5*dt))
-		fx, fz = -sinf(h.yaw), -cosf(h.yaw)
-		nx = h.pos[0] + fx*speed*0.5*dt
-		nz = h.pos[2] + fz*speed*0.5*dt
-		top, ok = scene.ValleyTop(nx, nz)
-		if !ok || scene.ValleyInWater(nx, nz) {
-			h.speed = 0
-			return
+		// At the lake, steering toward the valley centre points across the water
+		// and the horse would push into the shore forever. Face away from the
+		// lake instead; at the valley rim, head inland.
+		var want float32
+		if scene.ValleyInWater(nx, nz) {
+			lx, lz := scene.LakeCentre()
+			dx, dz := h.pos[0]-lx, h.pos[2]-lz
+			want = float32(math.Atan2(float64(-dx), float64(-dz)))
+		} else {
+			dx, dz := float32(0)-h.pos[0], float32(-8)-h.pos[2]
+			want = float32(math.Atan2(float64(-dx), float64(-dz)))
 		}
+		h.yaw = wrapAngle(h.yaw + wrapAngle(want-h.yaw)*minf(1, 6*dt))
+		fx, fz = -sinf(h.yaw), -cosf(h.yaw)
+
+		// Step back out of the shallows if the turn alone is not enough. This is
+		// what used to freeze the horse on the shore.
+		bx := h.pos[0] - fx*speed*0.5*dt
+		bz := h.pos[2] - fz*speed*0.5*dt
+		if btop, bok := scene.ValleyTop(bx, bz); bok && !scene.ValleyInWater(bx, bz) {
+			h.pos = mgl32.Vec3{bx, btop, bz}
+			h.speed = speed * 0.25
+		} else {
+			h.speed = 0
+		}
+		return
 	}
 	h.pos = mgl32.Vec3{nx, top, nz}
 	h.speed = speed
