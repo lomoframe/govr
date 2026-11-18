@@ -10,10 +10,11 @@ package scene
 func HorseMesh() Critter {
 	var body, head builder
 	var legs [4]builder
-	coat := [3]float32{0.56, 0.35, 0.19}
-	coatDark := [3]float32{0.42, 0.25, 0.13}
-	mane := [3]float32{0.16, 0.11, 0.09}
-	sock := [3]float32{0.89, 0.86, 0.79}
+	coat := [3]float32{0.93, 0.92, 0.88}
+	coatDark := [3]float32{0.82, 0.81, 0.78}
+	mane := [3]float32{0.88, 0.87, 0.83}
+	sock := [3]float32{0.98, 0.98, 0.96}
+	muzzle := [3]float32{0.82, 0.72, 0.70}
 	saddle := [3]float32{0.62, 0.13, 0.10}
 	leather := [3]float32{0.33, 0.20, 0.12}
 	hoof := [3]float32{0.18, 0.16, 0.15}
@@ -55,7 +56,7 @@ func HorseMesh() Critter {
 	const px, py, pz = 0, 1.80, -1.30
 	head.sphere(0, 0.06, -0.10, 0.22, 4, 6, false, func(float32) [3]float32 { return coat })
 	head.box([3]float32{0, -0.10, -0.34}, [3]float32{0.14, 0.14, 0.26}, 0, coat)
-	head.sphere(0, -0.20, -0.58, 0.13, 3, 5, false, func(float32) [3]float32 { return coatDark })
+	head.sphere(0, -0.20, -0.58, 0.13, 3, 5, false, func(float32) [3]float32 { return muzzle })
 	head.box([3]float32{0, -0.08, -0.40}, [3]float32{0.035, 0.10, 0.20}, 0, sock) // blaze
 	for _, side := range []float32{-1, 1} {
 		head.box([3]float32{side * 0.10, 0.26, -0.05}, [3]float32{0.045, 0.15, 0.05}, 0, coat)
