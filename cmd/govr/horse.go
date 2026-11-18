@@ -1,0 +1,304 @@
+package main
+
+// Horses: three of them graze and wander the meadow. They are not steerable:
+// glide down onto a horse's back and it simply runs where it likes, rests when
+// it is tired, then runs again. The rider's camera bobs with the gallop.
+
+import (
+	"log"
+	"math"
+
+	"github.com/go-gl/glfw/v3.3/glfw"
+	"github.com/go-gl/mathgl/mgl32"
+
+	"govr/internal/scene"
+	"govr/internal/vr"
+)
+
+const (
+	horseGraze = iota
+	horseWalk
+	horseRun
+	horseRest
+)
+
+// horseSeat is how far above the horse's ground point the rider's rig sits, so
+// the tracked head ends up at a rider's eye height above the saddle.
+const horseSeat = 0.95
+
+// horseSpots are where the three horses wait: on the meadow east of the plaza,
+// clear of the camps and the lake.
+var horseSpots = [][2]float32{{24, -12}, {44, -28}, {4, -36}}
+
+// onHorse reports whether a valid horse is currently being ridden. The zero
+// value of horseRiding is 0, so the index must be checked against the herd.
+func (a *app) onHorse() bool {
+	return a.horseRiding >= 0 && a.horseRiding < len(a.horses)
+}
+
+// horse is one free-running horse.
+type horse struct {
+	mesh    int
+	pos     mgl32.Vec3
+	yaw     float32
+	speed   float32
+	gait    float32
+	gaitAmp float32
+	head    float32
+	state   int
+	timer   float32
+	target  mgl32.Vec3
+}
+
+// spawnHorses uploads the horse mesh and places the herd.
+func (a *app) spawnHorses() {
+	if a.renderer == nil {
+		return
+	}
+	mesh, err := a.renderer.AddCritter(scene.HorseMesh())
+	if err != nil {
+		log.Printf("horse mesh: %v", err)
+		return
+	}
+	a.horseMesh = mesh
+	for _, s := range horseSpots {
+		x, z := s[0], s[1]
+		top, ok := scene.ValleyTop(x, z)
+		if !ok || scene.ValleyInWater(x, z) {
+			continue
+		}
+		h := horse{
+			mesh:  mesh,
+			pos:   mgl32.Vec3{x, top, z},
+			yaw:   a.rng.Float32() * 2 * math.Pi,
+			state: horseGraze,
+			timer: 2 + a.rng.Float32()*4,
+		}
+		h.target = a.pickHorseTarget(&h, 6, 14)
+		a.horses = append(a.horses, h)
+	}
+	log.Printf("horses: %d on the meadow", len(a.horses))
+}
+
+// pickHorseTarget chooses a dry, free spot near the horse to walk or run to.
+func (a *app) pickHorseTarget(h *horse, near, far float32) mgl32.Vec3 {
+	for i := 0; i < 16; i++ {
+		ang := a.rng.Float32() * 2 * math.Pi
+		r := near + a.rng.Float32()*(far-near)
+		x := h.pos[0] + sinf(ang)*r
+		z := h.pos[2] + cosf(ang)*r
+		top, ok := scene.ValleyTop(x, z)
+		if !ok || scene.ValleyInWater(x, z) {
+			continue
+		}
+		return mgl32.Vec3{x, top, z}
+	}
+	return h.pos
+}
+
+// updateHorses advances the herd. The ridden horse attaches the rig to its back
+// every frame.
+func (a *app) updateHorses(dt float32) {
+	for i := range a.horses {
+		h := &a.horses[i]
+		if i == a.horseRiding {
+			a.updateRiddenHorse(h, dt)
+			continue
+		}
+		a.updateWildHorse(h, dt)
+	}
+}
+
+// updateWildHorse cycles grazing, walking and the occasional short run.
+func (a *app) updateWildHorse(h *horse, dt float32) {
+	h.timer -= dt
+	switch h.state {
+	case horseGraze:
+		h.head += (0.85 - h.head) * minf(1, 4*dt)
+		h.gaitAmp += (0 - h.gaitAmp) * minf(1, 6*dt)
+		h.speed = 0
+		if h.timer <= 0 {
+			if a.rng.Float32() < 0.3 {
+				h.state = horseRun
+				h.target = a.pickHorseTarget(h, 16, 30)
+				h.timer = 5 + a.rng.Float32()*4
+			} else {
+				h.state = horseWalk
+				h.target = a.pickHorseTarget(h, 6, 14)
+				h.timer = 6 + a.rng.Float32()*5
+			}
+		}
+	case horseWalk:
+		h.head += (0 - h.head) * minf(1, 5*dt)
+		h.gaitAmp += (0.35 - h.gaitAmp) * minf(1, 6*dt)
+		a.moveHorse(h, 1.15, dt, 2.0)
+		if h.timer <= 0 || h.speed == 0 {
+			h.state = horseGraze
+			h.timer = 2 + a.rng.Float32()*4
+		}
+	case horseRun:
+		h.head += (0.05 - h.head) * minf(1, 6*dt)
+		h.gaitAmp += (0.75 - h.gaitAmp) * minf(1, 5*dt)
+		a.moveHorse(h, 7.0, dt, 1.7)
+		if h.timer <= 0 || h.speed == 0 {
+			h.state = horseGraze
+			h.timer = 2.5 + a.rng.Float32()*4
+		}
+	}
+}
+
+// updateRiddenHorse makes the horse gallop freely, rest when tired, and carries
+// the rider.
+func (a *app) updateRiddenHorse(h *horse, dt float32) {
+	h.timer -= dt
+	if h.state == horseRest {
+		h.head += (0.45 - h.head) * minf(1, 3*dt)
+		h.gaitAmp += (0.04 - h.gaitAmp) * minf(1, 4*dt)
+		h.speed = 0
+		if h.timer <= 0 {
+			h.state = horseRun
+			h.target = a.pickHorseTarget(h, 30, 60)
+			h.timer = 12 + a.rng.Float32()*6
+		}
+	} else {
+		h.state = horseRun
+		h.head += (0.02 - h.head) * minf(1, 6*dt)
+		h.gaitAmp += (0.8 - h.gaitAmp) * minf(1, 5*dt)
+		a.moveHorse(h, 9.0, dt, 1.5)
+		if h.timer <= 0 || h.speed == 0 {
+			h.state = horseRest
+			h.timer = 3 + a.rng.Float32()*3
+		}
+	}
+
+	bob := float32(0.07) * absf(sinf(h.gait)) * (h.gaitAmp / 0.8)
+	a.rigPos = h.pos
+	a.rigY = h.pos[1] + horseSeat + bob
+	a.rigYaw = h.yaw
+	a.horsePitch = 0.025 * sinf(h.gait*2) * (h.gaitAmp / 0.8)
+	a.grounded = true
+	a.vy = 0
+	a.inputDir = mgl32.Vec3{}
+}
+
+// moveHorse walks the horse toward its target, veering around trees, boulders
+// and tents that sit in the way.
+func (a *app) moveHorse(h *horse, speed, dt, turn float32) {
+	dx := h.target[0] - h.pos[0]
+	dz := h.target[2] - h.pos[2]
+	if dx*dx+dz*dz < 0.8*0.8 {
+		h.speed = 0
+		return
+	}
+	want := float32(math.Atan2(float64(-dx), float64(-dz)))
+	h.yaw = wrapAngle(h.yaw + wrapAngle(want-h.yaw)*minf(1, turn*dt))
+	fx, fz := -sinf(h.yaw), -cosf(h.yaw)
+
+	// Look a couple of metres ahead; if a trunk is there, aim off to the side
+	// away from it instead of running through the scenery.
+	if ob, hit := bikeHits(a.obstacles, h.pos[0]+fx*2.6, h.pos[2]+fz*2.6); hit {
+		rx, rz := cosf(h.yaw), -sinf(h.yaw)
+		side := float32(1)
+		if rx*(ob.X-h.pos[0])+rz*(ob.Z-h.pos[2]) > 0 {
+			side = -1
+		}
+		nx := h.pos[0] + fx*5 + rx*side*10
+		nz := h.pos[2] + fz*5 + rz*side*10
+		if top, ok := scene.ValleyTop(nx, nz); ok {
+			h.target = mgl32.Vec3{nx, top, nz}
+		}
+	}
+
+	nx := h.pos[0] + fx*speed*dt
+	nz := h.pos[2] + fz*speed*dt
+	top, ok := scene.ValleyTop(nx, nz)
+	if !ok || scene.ValleyInWater(nx, nz) {
+		h.speed = 0
+		h.target = a.pickHorseTarget(h, 6, 14)
+		return
+	}
+	h.pos = mgl32.Vec3{nx, top, nz}
+	h.speed = speed
+	h.gait += speed * dt * 1.8
+}
+
+// checkHorseMount lets a rider who is falling onto a horse's back take it over.
+// Gliding in is the intended way; any airborne descent onto the saddle counts.
+func (a *app) checkHorseMount() {
+	if a.horseRiding >= 0 || a.riding || a.bikeRiding || a.grounded || a.vy >= 0 {
+		return
+	}
+	for i := range a.horses {
+		h := &a.horses[i]
+		dx := a.rigPos[0] - h.pos[0]
+		dz := a.rigPos[2] - h.pos[2]
+		if dx*dx+dz*dz > 1.1*1.1 {
+			continue
+		}
+		back := h.pos[1] + 1.55
+		if a.rigY < back-0.4 || a.rigY > back+0.9 {
+			continue
+		}
+		a.mountHorse(i)
+		return
+	}
+}
+
+func (a *app) mountHorse(i int) {
+	h := &a.horses[i]
+	a.horseRiding = i
+	a.horseJumpHeld = true
+	a.rigPos = h.pos
+	a.rigY = h.pos[1] + horseSeat
+	a.rigYaw = h.yaw
+	a.grounded = true
+	a.vy = 0
+	a.carryVel = mgl32.Vec3{}
+	a.glideHeld = false
+	a.horsePitch = 0
+	h.state = horseRun
+	h.timer = 12 + a.rng.Float32()*6
+	h.target = a.pickHorseTarget(h, 30, 60)
+	log.Printf("horse: mounted at (%.1f, %.1f)", h.pos[0], h.pos[2])
+}
+
+// horseJumpPressed reads the jump/glide button as an edge while riding: one
+// press leaves the saddle.
+func (a *app) horseJumpPressed() bool {
+	jump := false
+	if a.vrActive {
+		if act, ok := vr.ReadActions(); ok {
+			jump = act.Jump
+		} else if _, st, ok := vr.Controller(vr.RightHand); ok {
+			jump = st.A
+		}
+	} else if a.win != nil {
+		jump = a.win.GetKey(glfw.KeySpace) == glfw.Press
+	}
+	pressed := jump && !a.horseJumpHeld
+	a.horseJumpHeld = jump
+	return pressed
+}
+
+// dismountHorse jumps off with the horse's speed.
+func (a *app) dismountHorse() {
+	h := &a.horses[a.horseRiding]
+	speed := h.speed
+	fwd := mgl32.Vec3{-sinf(h.yaw), 0, -cosf(h.yaw)}
+	a.horseRiding = -1
+	a.horseJumpHeld = true
+	a.rigY = h.pos[1]
+	a.grounded = false
+	a.vy = jumpSpeed
+	if speed > 1 {
+		a.setCarry(fwd.Mul(speed*0.55), 1.4)
+	}
+	a.airJumps = 1
+	a.jumpBuffer, a.dashBuffer = 0, 0
+	a.jumpHeld = true
+	a.horsePitch = 0
+	h.state = horseWalk
+	h.timer = 4 + a.rng.Float32()*3
+	h.target = a.pickHorseTarget(h, 5, 12)
+	log.Printf("horse: jumped off at %.1f m/s", speed)
+}

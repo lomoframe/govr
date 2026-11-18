@@ -481,6 +481,31 @@ func synthIgnition(r *noise) []float32 {
 	return pcm
 }
 
+// synthScream is a small animal's cry of pain when the bike hits it: a bright,
+// falling squeal with a fast wobble and a rasp of noise, much harsher than the
+// startle chirp.
+func synthScream(r *noise) []float32 {
+	const dur = float32(0.55)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		f := 1050 - 620*u + 60*sinf(twoPi*17*t)
+		attack := u / 0.008
+		if attack > 1 {
+			attack = 1
+		}
+		env := attack * expf(-3.2*u)
+		lp += 0.35 * (r.next() - lp)
+		pcm[i] = (sinf(twoPi*f*t)*0.45 + sinf(twoPi*2*f*t)*0.20 +
+			sinf(twoPi*3*f*t)*0.10 + lp*0.35) * env
+	}
+	normalize(pcm, 0.90)
+	return pcm
+}
+
 // loopify cross-fades the tail into the head so the buffer loops without a
 // click.
 func loopify(buf []float32, fade int) {

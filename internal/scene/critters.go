@@ -19,6 +19,11 @@ type Critter struct {
 	// which sits on the body axis so both wings rotate around it.
 	WingL, WingR Part
 	WingPivot    [3]float32
+	// Legs are optional: four upper legs hinged at Hips in body space, swung
+	// fore/aft by CritterDraw.Gait. The horse needs them; the small animals bake
+	// their legs into the body.
+	Legs [4]Part
+	Hips [4][3]float32
 }
 
 // SheepMesh builds a sheep about 1.35 m long and 1.15 m tall.

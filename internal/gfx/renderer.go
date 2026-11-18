@@ -282,6 +282,10 @@ type critterMesh struct {
 	wingL, wingR staticPart
 	wingPivot    mgl32.Vec3
 	hasWings     bool
+	// Optional four legs hinged at hips in body space (the horse).
+	legs    [4]staticPart
+	hips    [4]mgl32.Vec3
+	hasLegs bool
 }
 
 // CritterDraw places one animal in the world for a frame. Head is a pitch in
@@ -294,6 +298,10 @@ type CritterDraw struct {
 	// Flap is the wing roll in radians for flying critters; 0 leaves the wings
 	// level. Left and right wings rotate in opposite directions.
 	Flap float32
+	// Gait is the leg-swing phase in radians and GaitAmp its amplitude; legs
+	// 0/3 swing against 1/2 so a horse trots rather than hopping.
+	Gait    float32
+	GaitAmp float32
 }
 
 // PropDraw places one runtime mesh in the world for a frame. Roll and Pitch are
@@ -342,6 +350,20 @@ func (r *Renderer) AddCritter(c scene.Critter) (int, error) {
 		mesh.wingPivot = mgl32.Vec3{c.WingPivot[0], c.WingPivot[1], c.WingPivot[2]}
 		mesh.hasWings = true
 	}
+	legs := 0
+	for i := range c.Legs {
+		if len(c.Legs[i].Vertices) == 0 {
+			continue
+		}
+		leg, err := uploadStatic(c.Legs[i])
+		if err != nil {
+			return 0, err
+		}
+		mesh.legs[i] = leg
+		mesh.hips[i] = mgl32.Vec3{c.Hips[i][0], c.Hips[i][1], c.Hips[i][2]}
+		legs++
+	}
+	mesh.hasLegs = legs == 4
 	r.critters = append(r.critters, mesh)
 	return len(r.critters) - 1, nil
 }
@@ -373,19 +395,37 @@ func (r *Renderer) drawCritters(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 			continue
 		}
 		m := r.critters[d.Mesh]
-		model := mgl32.Translate3D(d.Pos[0], d.Pos[1], d.Pos[2]).Mul4(mgl32.HomogRotate3DY(d.Yaw))
-		r.staticProg.Mat4(r.staticLoc.model, model)
+		base := mgl32.Translate3D(d.Pos[0], d.Pos[1], d.Pos[2]).Mul4(mgl32.HomogRotate3DY(d.Yaw))
+		r.staticProg.Mat4(r.staticLoc.model, base)
 		gl.BindVAO(m.body.vao)
 		gl.DrawElements(gl.Triangles, m.body.count, gl.UnsignedInt)
 
 		if d.Head != 0 {
-			model = model.Mul4(mgl32.Translate3D(m.pivot[0], m.pivot[1], m.pivot[2])).
+			headModel := base.Mul4(mgl32.Translate3D(m.pivot[0], m.pivot[1], m.pivot[2])).
 				Mul4(mgl32.HomogRotate3DX(-d.Head)).
 				Mul4(mgl32.Translate3D(-m.pivot[0], -m.pivot[1], -m.pivot[2]))
-			r.staticProg.Mat4(r.staticLoc.model, model)
+			r.staticProg.Mat4(r.staticLoc.model, headModel)
 		}
 		gl.BindVAO(m.head.vao)
 		gl.DrawElements(gl.Triangles, m.head.count, gl.UnsignedInt)
+
+		if m.hasLegs {
+			// Trot: diagonal pairs move together (0 & 3 forward while 1 & 2
+			// swing back).
+			offs := [4]float32{0, math.Pi, math.Pi, 0}
+			for i := range m.legs {
+				ang := d.GaitAmp * float32(math.Sin(float64(d.Gait+offs[i])))
+				hip := m.hips[i]
+				// The leg mesh is authored around its own hip at the origin, so it
+				// only needs translating to the hip and then swinging there.
+				leg := base.Mul4(mgl32.Translate3D(hip[0], hip[1], hip[2])).
+					Mul4(mgl32.HomogRotate3DX(ang))
+				r.staticProg.Mat4(r.staticLoc.model, leg)
+				gl.BindVAO(m.legs[i].vao)
+				gl.DrawElements(gl.Triangles, m.legs[i].count, gl.UnsignedInt)
+			}
+			r.staticProg.Mat4(r.staticLoc.model, base)
+		}
 
 		if m.hasWings {
 			flap := d.Flap
@@ -393,7 +433,7 @@ func (r *Renderer) drawCritters(viewProj mgl32.Mat4, camPos mgl32.Vec3) {
 				part staticPart
 				sign float32
 			}{{m.wingL, 1}, {m.wingR, -1}} {
-				wing := model.Mul4(mgl32.Translate3D(m.wingPivot[0], m.wingPivot[1], m.wingPivot[2])).
+				wing := base.Mul4(mgl32.Translate3D(m.wingPivot[0], m.wingPivot[1], m.wingPivot[2])).
 					Mul4(mgl32.HomogRotate3DZ(w.sign * flap)).
 					Mul4(mgl32.Translate3D(-m.wingPivot[0], -m.wingPivot[1], -m.wingPivot[2]))
 				r.staticProg.Mat4(r.staticLoc.model, wing)

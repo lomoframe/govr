@@ -184,6 +184,72 @@ func (a *app) stepFlee(an *animal, dt float32) {
 	}
 }
 
+// hitAnimalsOnBike knocks any small animal the bike runs into flying: it
+// screams, tumbles through the air and bolts away again once it lands.
+func (a *app) hitAnimalsOnBike() {
+	if a.bikeSpeed < 3 {
+		return
+	}
+	for i := range a.animals {
+		an := &a.animals[i]
+		if an.fly || an.airborne || an.hitCd > 0 {
+			continue
+		}
+		dx := an.pos[0] - a.bikePos[0]
+		dz := an.pos[2] - a.bikePos[2]
+		r := float32(bikeRadius + 0.45)
+		if dx*dx+dz*dz > r*r {
+			continue
+		}
+		dir := mgl32.Vec3{dx, 0, dz}
+		if dir.Len() < 0.01 {
+			dir = mgl32.Vec3{-sinf(a.bikeYaw), 0, -cosf(a.bikeYaw)}
+		}
+		dir = dir.Normalize()
+		an.airborne = true
+		an.vy = 3.2 + 0.10*a.bikeSpeed
+		an.knock = dir.Mul(4 + 0.25*a.bikeSpeed)
+		an.spin = (a.rng.Float32()*2 - 1) * 7
+		an.flee = 3.5
+		an.grazing = false
+		an.hitCd = 1.5
+		audio.Play(audio.Scream, 1.0)
+	}
+}
+
+// stepAirborneAnimal advances one animal that was knocked into the air. It
+// returns true while the animal is still flying, so the caller skips its
+// ground behaviour; on landing it is aimed away from the bike and flees.
+func (a *app) stepAirborneAnimal(an *animal, dt float32) bool {
+	if !an.airborne {
+		return false
+	}
+	an.vy -= gravity * dt
+	an.knock = an.knock.Mul(float32(math.Exp(-0.5 * float64(dt))))
+	an.pos[0] += an.knock[0] * dt
+	an.pos[2] += an.knock[2] * dt
+	an.pos[1] += an.vy * dt
+	an.yaw = wrapAngle(an.yaw + an.spin*dt)
+
+	top, ok := scene.ValleyTop(an.pos[0], an.pos[2])
+	if ok && an.pos[1] <= top {
+		an.pos[1] = top
+		an.airborne = false
+		an.vy = 0
+		an.knock = mgl32.Vec3{}
+		an.spin = 0
+		an.flee = 3.0
+		dx := an.pos[0] - a.bikePos[0]
+		dz := an.pos[2] - a.bikePos[2]
+		d := float32(math.Hypot(float64(dx), float64(dz)))
+		if d < 0.01 {
+			dx, dz, d = 1, 0, 1
+		}
+		an.target = mgl32.Vec3{an.pos[0] + dx/d*10, an.pos[1], an.pos[2] + dz/d*10}
+	}
+	return true
+}
+
 // checkBikeBoard puts the player on the bike when they walk up to it.
 func (a *app) checkBikeBoard(now float64) {
 	if a.bikeRiding || a.bikeFallen || !a.grounded || a.bikeMesh < 0 {
@@ -329,6 +395,7 @@ func (a *app) updateBike(dt float32, now float64) bool {
 		top = a.bikePos[1]
 	}
 	a.bikePos = mgl32.Vec3{nx, top, nz}
+	a.hitAnimalsOnBike()
 	a.rigPos = mgl32.Vec3{nx - fwd[0]*bikeSeatBack, top, nz - fwd[2]*bikeSeatBack}
 	a.rigY = top - bikeSeatDrop
 	a.rigYaw = a.bikeYaw

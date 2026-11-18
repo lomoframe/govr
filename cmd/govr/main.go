@@ -131,9 +131,15 @@ type app struct {
 	returnPos  mgl32.Vec3
 	returnYaw  float32
 	returnName string
-	bikeSplash *gfx.Splash
-	obstacles  []scene.Obstacle
-	startleCd  float64
+	// Horses: a free-running herd; the rider can glide onto a back and ride.
+	horses        []horse
+	horseMesh     int
+	horseRiding   int
+	horseJumpHeld bool
+	horsePitch    float32
+	bikeSplash    *gfx.Splash
+	obstacles     []scene.Obstacle
+	startleCd     float64
 	// Crash camera: a full roll while the rider is thrown off the bike.
 	viewRoll     float32
 	viewTilt     float32
@@ -189,6 +195,7 @@ func main() {
 	coasterStart := flag.Bool("coaster", false, "debug: start at the south-gate coaster station with it unlocked")
 	coasterAt := flag.Float64("coaster-at", 0, "debug: start the coaster ride at this track distance in metres")
 	bikeStart := flag.Bool("bike", false, "debug: start on the meadow a few metres behind the motorcycle")
+	horseStart := flag.Bool("horse", false, "debug: start gliding above the horse herd")
 	flag.Parse()
 
 	// The binding ships GLFW 3.3 statically, which only knows the X11 backend.
@@ -277,6 +284,8 @@ func main() {
 	a.coasterCar = -1
 	a.gliderMesh = -1
 	a.bikeMesh = -1
+	a.horseMesh = -1
+	a.horseRiding = -1
 	if backdrop != nil {
 		a.obstacles = backdrop.Obstacles
 	}
@@ -353,6 +362,16 @@ func main() {
 		a.respawnPos = a.rigPos
 		a.respawnY = a.rigY
 		log.Printf("starting on level %d: %s", *startLevel, spawn.name)
+	}
+
+	if *horseStart && len(a.horses) > 0 {
+		h := a.horses[0]
+		a.course = 6 // gliding unlocked, so the drop is gentle
+		a.rigPos = mgl32.Vec3{h.pos[0], h.pos[1] + 6, h.pos[2]}
+		a.rigY = h.pos[1] + 6
+		a.vy = 0
+		a.grounded = false
+		log.Printf("horse debug start: above the herd at (%.1f, %.1f)", h.pos[0], h.pos[2])
 	}
 
 	a.updateReturnAnchor()
@@ -450,6 +469,11 @@ func main() {
 				// The rider jumped off or crashed: fall with the thrown momentum.
 				a.updatePhysics(a.dt)
 			}
+		} else if a.onHorse() {
+			if a.horseJumpPressed() {
+				a.dismountHorse()
+				a.updatePhysics(a.dt)
+			}
 		} else {
 			if a.vrActive {
 				a.updateFromController(a.dt)
@@ -457,6 +481,7 @@ func main() {
 				a.updateDesktop(a.dt)
 			}
 			a.updatePhysics(a.dt)
+			a.checkHorseMount()
 			a.updateReturnAnchor()
 			a.checkGoal()
 			a.updateWarp()
@@ -464,6 +489,7 @@ func main() {
 			a.checkBikeBoard(glfw.GetTime())
 			a.updateBikeIdle(a.dt, glfw.GetTime())
 		}
+		a.updateHorses(a.dt)
 		a.updateViewFlip(a.dt)
 		a.updateFireworks(glfw.GetTime())
 		a.updateGoalNeon()
@@ -668,6 +694,12 @@ type animal struct {
 	phase    float32
 	// flee counts down while the animal bolts away from a moving motorcycle.
 	flee float32
+	// Hit by the bike: it flies, tumbles, screams, then bolts away on landing.
+	airborne bool
+	vy       float32
+	knock    mgl32.Vec3
+	spin     float32
+	hitCd    float32
 }
 
 // balloon is one runtime hot-air balloon drifting over the valley.
@@ -733,6 +765,7 @@ func (a *app) spawnAnimals() {
 	}
 	a.spawnFlyers(butterfly, 2, 0.8, 9.0)
 	a.spawnFlyers(dragonfly, 2, 2.0, 20.0)
+	a.spawnHorses()
 }
 
 // spawnBalloons uploads the hot-air balloons that drift over the valley.
@@ -861,6 +894,12 @@ func (a *app) updateAnimals(dt float32) {
 			a.moveFlyer(an, dt)
 			continue
 		}
+		if an.hitCd > 0 {
+			an.hitCd -= dt
+		}
+		if a.stepAirborneAnimal(an, dt) {
+			continue
+		}
 		a.scareFromBike(an, glfw.GetTime())
 		if an.flee > 0 {
 			a.stepFlee(an, dt)
@@ -917,10 +956,10 @@ func (a *app) updateAnimals(dt float32) {
 
 // pushAnimals hands the current herd poses to the renderer.
 func (a *app) pushAnimals() {
-	if a.renderer == nil || len(a.animals) == 0 {
+	if a.renderer == nil || (len(a.animals) == 0 && len(a.horses) == 0) {
 		return
 	}
-	draws := make([]gfx.CritterDraw, 0, len(a.animals))
+	draws := make([]gfx.CritterDraw, 0, len(a.animals)+len(a.horses))
 	for _, an := range a.animals {
 		y := an.pos[1]
 		if !an.grazing {
@@ -936,6 +975,16 @@ func (a *app) pushAnimals() {
 			Yaw:  an.yaw,
 			Head: an.head,
 			Flap: an.flap,
+		})
+	}
+	for _, h := range a.horses {
+		draws = append(draws, gfx.CritterDraw{
+			Mesh:    h.mesh,
+			Pos:     h.pos,
+			Yaw:     h.yaw,
+			Head:    h.head,
+			Gait:    h.gait,
+			GaitAmp: h.gaitAmp,
 		})
 	}
 	a.renderer.SetCritters(draws)
@@ -1938,7 +1987,7 @@ func (a *app) ensureReturnAnchor() {
 // to the plaza rather than to whatever course they had unlocked.
 func (a *app) updateReturnAnchor() {
 	a.ensureReturnAnchor()
-	if a.riding || a.bikeRiding || !a.grounded {
+	if a.riding || a.bikeRiding || a.onHorse() || !a.grounded {
 		return
 	}
 	if plazaDistance(a.rigPos[0], a.rigPos[2]) <= plazaFloorRadius && absf(a.rigY) < 0.3 {
@@ -1966,7 +2015,7 @@ func (a *app) updateReturnAnchor() {
 // a vehicle it does nothing.
 func (a *app) tryReturnToPlaza() {
 	a.ensureReturnAnchor()
-	if a.riding || a.bikeRiding {
+	if a.riding || a.bikeRiding || a.onHorse() {
 		if a.vrDebug {
 			log.Printf("Y ignored: on a vehicle")
 		}
@@ -2294,6 +2343,13 @@ func (a *app) player() mgl32.Mat4 {
 		// Cornering: bike and rider tip together about the tyre contact line, so
 		// the head also shifts sideways with the bike instead of only rolling.
 		m = m.Mul4(mgl32.HomogRotate3DZ(a.viewRoll))
+	}
+	if a.onHorse() && a.horsePitch != 0 {
+		// The rider nods with the gallop.
+		const headY float32 = 1.6
+		m = m.Mul4(mgl32.Translate3D(0, headY, 0)).
+			Mul4(mgl32.HomogRotate3DX(a.horsePitch)).
+			Mul4(mgl32.Translate3D(0, -headY, 0))
 	}
 	return m
 }
