@@ -198,8 +198,9 @@ func TestLandingSurfaces(t *testing.T) {
 }
 
 // TestFallLandsThenYReturnsToCourse checks the escape rule: falling lands on
-// the grass, jump/dash no longer teleport, Y returns to the current course
-// start, and only a fully cleared run returns to the plaza.
+// the grass, jump/dash no longer teleport, and Y returns according to its
+// destination state machine (plaza by default, or the last course start the
+// player stood on).
 func TestFallLandsThenYReturnsToCourse(t *testing.T) {
 	a := testApp()
 	a.rigPos = mgl32.Vec3{0, 0, -40}
@@ -238,23 +239,35 @@ func TestFallLandsThenYReturnsToCourse(t *testing.T) {
 		t.Fatal("dash returned to the plaza")
 	}
 
-	// Y returns to the current course start before the final clear.
-	wantPos, wantY := a.respawnPos, a.respawnY
-	a.grounded = true
-	a.tryReturnToPlaza()
-	if !a.grounded || a.rigPos != wantPos || a.rigY != wantY {
-		t.Fatalf("Y returned to (%v, y=%.2f), want course start (%v, y=%.2f)",
-			a.rigPos, a.rigY, wantPos, wantY)
-	}
-
-	// Only a fully cleared run sends Y to the plaza.
-	a.finished = true
+	// Y's destination is the state machine: plaza by default, so pressing Y on
+	// the meadow goes to the plaza, not to whichever course is current.
+	a.returnPos = mgl32.Vec3{}
+	a.returnName = "plaza"
 	a.rigPos = mgl32.Vec3{0, 0, -40}
 	a.rigY = top
 	a.grounded = true
 	a.tryReturnToPlaza()
 	if !a.grounded || a.rigPos != (mgl32.Vec3{}) || a.rigY != 0 {
-		t.Fatalf("cleared-run Y returned to (%v, y=%.2f), want the plaza", a.rigPos, a.rigY)
+		t.Fatalf("Y returned to (%v, y=%.2f), want the plaza", a.rigPos, a.rigY)
+	}
+
+	// Standing on a course start platform sets the destination to it; Y from
+	// the valley then returns there.
+	s := courseSpawns[3]
+	a.rigPos = mgl32.Vec3{s.x, s.top, s.z}
+	a.rigY = s.top
+	a.grounded = true
+	a.updateReturnAnchor()
+	if a.returnName != "level 3 start" {
+		t.Fatalf("standing at the level 3 start set anchor %q", a.returnName)
+	}
+	a.rigPos = mgl32.Vec3{0, 0, -40}
+	a.rigY = top
+	a.grounded = true
+	a.tryReturnToPlaza()
+	if absf(a.rigPos[0]-s.x) > 0.01 || absf(a.rigPos[2]-s.z) > 0.01 ||
+		absf(a.rigY-s.top) > 0.01 {
+		t.Fatalf("Y returned to (%v, y=%.2f), want the level 3 start", a.rigPos, a.rigY)
 	}
 }
 

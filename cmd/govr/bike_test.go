@@ -336,10 +336,10 @@ func TestBikeSpooksNearbyAnimalsAway(t *testing.T) {
 	}
 }
 
-// TestReturnToStartWorksWhileThrownAfterCrash: Y used to require standing
-// exactly on the valley floor, so a rider still flying away from the crash got
-// no response. It must work anywhere down in the valley, grounded or not.
-func TestReturnToStartWorksWhileThrownAfterCrash(t *testing.T) {
+// TestReturnWhileThrownIsIgnored: Y only works while standing or walking on
+// the valley floor/lake. A rider still flying away from a crash must not be
+// teleported mid-air, but the same press works as soon as they land.
+func TestReturnWhileThrownIsIgnored(t *testing.T) {
 	top, _ := scene.ValleyTop(13, -3)
 	a := &app{
 		rng:        rand.New(rand.NewSource(1)),
@@ -349,6 +349,8 @@ func TestReturnToStartWorksWhileThrownAfterCrash(t *testing.T) {
 		bikeYaw:    0,
 		bikePos:    mgl32.Vec3{13, top, -3},
 		obstacles:  []scene.Obstacle{{X: 13, Z: -4.2, Radius: 0.3}},
+		returnPos:  mgl32.Vec3{10.4, top, -0.6},
+		returnName: "level 1 start",
 	}
 	a.rigPos = a.bikePos
 	a.rigY = top
@@ -371,21 +373,31 @@ func TestReturnToStartWorksWhileThrownAfterCrash(t *testing.T) {
 	if a.grounded {
 		t.Fatalf("test setup: rider already landed")
 	}
-	if !a.inValley() {
-		t.Fatalf("thrown rider reads as outside the valley: y=%.1f", a.rigY)
+	before := a.rigPos
+	a.tryReturnToPlaza()
+	if a.rigPos != before {
+		t.Fatalf("Y teleported the rider mid-air to %v", a.rigPos)
+	}
+
+	// Once landed, the same press returns to the recorded start platform.
+	for i := 0; i < 600 && !a.grounded; i++ {
+		a.updatePhysics(1.0 / 60)
+	}
+	if !a.grounded {
+		t.Fatalf("rider never landed")
 	}
 	a.tryReturnToPlaza()
-	if absf(a.rigPos[0]-a.respawnPos[0]) > 0.01 ||
-		absf(a.rigPos[2]-a.respawnPos[2]) > 0.01 ||
-		absf(a.rigY-a.respawnY) > 0.01 {
-		t.Fatalf("Y did not return to the course start: pos=(%.1f, %.1f) y=%.1f",
+	if absf(a.rigPos[0]-a.returnPos[0]) > 0.01 ||
+		absf(a.rigPos[2]-a.returnPos[2]) > 0.01 ||
+		absf(a.rigY-a.returnPos[1]) > 0.01 {
+		t.Fatalf("Y did not return to the anchor: pos=(%.1f, %.1f) y=%.1f",
 			a.rigPos[0], a.rigPos[2], a.rigY)
 	}
 }
 
-// TestReturnToStartAfterCrashLanding covers the same button once the rider has
-// landed and the bike is still lying somewhere behind them.
-func TestReturnToStartAfterCrashLanding(t *testing.T) {
+// TestReturnAfterCrashLanding covers the same button once the rider has landed
+// and the bike is still lying somewhere behind them.
+func TestReturnAfterCrashLanding(t *testing.T) {
 	top, _ := scene.ValleyTop(13, -3)
 	a := &app{
 		rng:        rand.New(rand.NewSource(1)),
@@ -395,6 +407,8 @@ func TestReturnToStartAfterCrashLanding(t *testing.T) {
 		bikeYaw:    0,
 		bikePos:    mgl32.Vec3{13, top, -3},
 		obstacles:  []scene.Obstacle{{X: 13, Z: -4.2, Radius: 0.3}},
+		returnPos:  mgl32.Vec3{10.4, top, -0.6},
+		returnName: "level 1 start",
 	}
 	a.rigPos = a.bikePos
 	a.rigY = top
@@ -415,24 +429,67 @@ func TestReturnToStartAfterCrashLanding(t *testing.T) {
 		a.updatePhysics(1.0 / 60)
 		a.updateBikeIdle(1.0/60, now)
 	}
-	if !a.grounded || !a.inValley() {
+	if !a.grounded || !a.onValleyFloor() {
 		t.Fatalf("rider did not land in the valley: grounded=%v y=%.1f", a.grounded, a.rigY)
 	}
 	a.tryReturnToPlaza()
-	if absf(a.rigPos[0]-a.respawnPos[0]) > 0.01 ||
-		absf(a.rigPos[2]-a.respawnPos[2]) > 0.01 {
+	if absf(a.rigPos[0]-a.returnPos[0]) > 0.01 ||
+		absf(a.rigPos[2]-a.returnPos[2]) > 0.01 {
 		t.Fatalf("Y did not return after landing: pos=(%.1f, %.1f)", a.rigPos[0], a.rigPos[2])
 	}
 }
 
-// TestReturnToStartIgnoredOnPlaza keeps Y scoped to the valley: a player on the
-// plaza must not be teleported by it.
-func TestReturnToStartIgnoredOnPlaza(t *testing.T) {
-	a := &app{rigPos: mgl32.Vec3{0, 0, 0}, rigY: 0}
-	a.respawnPos = mgl32.Vec3{5, 0, 5}
+// TestReturnIgnoredOnPlaza keeps Y scoped to the valley: a player standing on
+// the plaza must not be teleported by it.
+func TestReturnIgnoredOnPlaza(t *testing.T) {
+	a := &app{rigPos: mgl32.Vec3{0, 0, 0}, rigY: 0, grounded: true,
+		returnPos: mgl32.Vec3{5, 0, 5}, returnName: "plaza"}
 	a.tryReturnToPlaza()
 	if a.rigPos != (mgl32.Vec3{0, 0, 0}) {
 		t.Fatalf("Y moved the player on the plaza: %v", a.rigPos)
+	}
+}
+
+// TestReturnAnchorFollowsStartPlatforms is the state machine itself: plaza by
+// default, then whichever course start platform the player last stood on;
+// walking the meadow keeps the last choice.
+func TestReturnAnchorFollowsStartPlatforms(t *testing.T) {
+	a := &app{grounded: true, rigPos: mgl32.Vec3{0, 0, 0}, rigY: 0}
+	a.updateReturnAnchor()
+	if a.returnName != "plaza" || a.returnPos != (mgl32.Vec3{}) {
+		t.Fatalf("default anchor is %q at %v, want the plaza", a.returnName, a.returnPos)
+	}
+
+	a.rigPos = mgl32.Vec3{0, 0, scene.RespawnZ}
+	a.rigY = 0
+	a.updateReturnAnchor()
+	if a.returnName != "level 1 start" {
+		t.Fatalf("standing on the bridge gave anchor %q", a.returnName)
+	}
+
+	s := courseSpawns[3]
+	a.rigPos = mgl32.Vec3{s.x, s.top, s.z}
+	a.rigY = s.top
+	a.updateReturnAnchor()
+	if a.returnName != "level 3 start" || a.returnPos != (mgl32.Vec3{s.x, s.top, s.z}) {
+		t.Fatalf("level 3 start gave anchor %q at %v", a.returnName, a.returnPos)
+	}
+
+	// Walking the meadow or wading the lake must not change the destination.
+	top, _ := scene.ValleyTop(13, -3)
+	a.rigPos = mgl32.Vec3{13, top, -3}
+	a.rigY = top
+	a.updateReturnAnchor()
+	if a.returnName != "level 3 start" {
+		t.Fatalf("walking the meadow changed the anchor to %q", a.returnName)
+	}
+	lx, lz := scene.LakeCentre()
+	water, _ := scene.ValleyTop(lx, lz)
+	a.rigPos = mgl32.Vec3{lx, water, lz}
+	a.rigY = water
+	a.updateReturnAnchor()
+	if a.returnName != "level 3 start" {
+		t.Fatalf("wading the lake changed the anchor to %q", a.returnName)
 	}
 }
 
@@ -470,5 +527,34 @@ func TestBikeDoesNotReboardAfterDismount(t *testing.T) {
 	a.checkBikeBoard(now)
 	if !a.bikeRiding {
 		t.Fatalf("walking back to the bike did not board it")
+	}
+}
+
+// TestFallingOffTheMapReturnsToTheAnchor: a void fall used to drop the player
+// at "the current course start", which is why Y afterwards seemed unable to get
+// back to the plaza. The respawn now lands on the state machine's destination.
+func TestFallingOffTheMapReturnsToTheAnchor(t *testing.T) {
+	a := &app{grounded: true, rigY: 0, rigPos: mgl32.Vec3{0, 0, 0},
+		returnPos: mgl32.Vec3{}, returnName: "plaza"}
+	// Off the edge of the landscape, below the void floor.
+	a.rigPos = mgl32.Vec3{500, 0, 0}
+	a.rigY = voidFloor - 1
+	a.grounded = false
+	a.updatePhysics(1.0 / 60)
+	if a.rigPos != (mgl32.Vec3{}) || a.rigY != 0 {
+		t.Fatalf("void fall respawned at %v y=%.1f, want the plaza", a.rigPos, a.rigY)
+	}
+
+	s := courseSpawns[4]
+	a.returnPos = mgl32.Vec3{s.x, s.top, s.z}
+	a.returnName = "level 4 start"
+	a.rigPos = mgl32.Vec3{500, 0, 0}
+	a.rigY = voidFloor - 1
+	a.grounded = false
+	a.updatePhysics(1.0 / 60)
+	if absf(a.rigPos[0]-s.x) > 0.01 || absf(a.rigPos[2]-s.z) > 0.01 ||
+		absf(a.rigY-s.top) > 0.01 {
+		t.Fatalf("void fall went to %v y=%.1f, want level 4 start (%v, %.1f)",
+			a.rigPos, a.rigY, s, s.top)
 	}
 }

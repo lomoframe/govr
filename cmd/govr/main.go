@@ -126,9 +126,14 @@ type app struct {
 	// bikeNeedLeave keeps the bike from re-boarding itself the moment the rider
 	// jumps off next to it: the player has to step away first.
 	bikeNeedLeave bool
-	bikeSplash    *gfx.Splash
-	obstacles     []scene.Obstacle
-	startleCd     float64
+	// Y's destination state machine: the last start platform (plaza or a course
+	// start) the player stood on.
+	returnPos  mgl32.Vec3
+	returnYaw  float32
+	returnName string
+	bikeSplash *gfx.Splash
+	obstacles  []scene.Obstacle
+	startleCd  float64
 	// Crash camera: a full roll while the rider is thrown off the bike.
 	viewRoll     float32
 	viewTilt     float32
@@ -258,6 +263,8 @@ func main() {
 		rings:      rings,
 		fireworks:  fireworks,
 		respawnPos: mgl32.Vec3{0, 0, scene.RespawnZ},
+		returnPos:  mgl32.Vec3{0, 0, 0},
+		returnName: "plaza",
 		lastTime:   glfw.GetTime(),
 	}
 	if a.orbit {
@@ -347,6 +354,8 @@ func main() {
 		a.respawnY = a.rigY
 		log.Printf("starting on level %d: %s", *startLevel, spawn.name)
 	}
+
+	a.updateReturnAnchor()
 
 	win.SetScrollCallback(func(_ *glfw.Window, _ float64, yoff float64) {
 		a.scroll += yoff
@@ -448,6 +457,7 @@ func main() {
 				a.updateDesktop(a.dt)
 			}
 			a.updatePhysics(a.dt)
+			a.updateReturnAnchor()
 			a.checkGoal()
 			a.updateWarp()
 			a.checkCoasterBoard()
@@ -1883,64 +1893,94 @@ func (a *app) onValleyFloor() bool {
 	return ok && absf(a.rigY-top) < 0.3
 }
 
-// respawnAtCourseStart puts the rig back on the start of the current course.
-func (a *app) respawnAtCourseStart() {
-	a.rigPos = a.respawnPos
-	a.rigY = a.respawnY
-	a.vy = 0
-	a.grounded = true
+// respawnAtReturnAnchor puts the player back on the start platform recorded by
+// Y's state machine. Falling off the map edge therefore returns them to the
+// last start they stood on (the plaza by default), not to an unrelated course.
+func (a *app) respawnAtReturnAnchor() {
+	a.ensureReturnAnchor()
+	target := a.returnPos
+	a.rigPos = mgl32.Vec3{target[0], target[1], target[2]}
+	a.rigY = target[1]
+	a.rigYaw = wrapAngle(a.returnYaw - a.headYaw())
+	a.viewPitch = 0
 	a.prevZ = a.rigPos[2]
-	a.airJumps = 1
-	a.jumpBuffer, a.dashBuffer = 0, 0
-	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
-}
-
-// inValley reports whether the player is down in the landscape rather than on
-// the plaza or a sky course. It deliberately ignores whether they are grounded:
-// after a crash the rider is thrown through the air, and Y must still get them
-// out instead of only working on the exact landing frame.
-func (a *app) inValley() bool {
-	if a.rigY > -10 {
-		return false
-	}
-	_, ok := scene.ValleyTop(a.rigPos[0], a.rigPos[2])
-	return ok
-}
-
-// tryReturnToPlaza handles Y down in the valley: before the final course is
-// cleared it returns to the current course's start; only a fully cleared run
-// returns to the plaza centre.
-func (a *app) tryReturnToPlaza() {
-	if a.riding || a.bikeRiding {
-		if a.vrDebug {
-			log.Printf("Y ignored: on a vehicle")
-		}
-		return
-	}
-	if !a.inValley() {
-		if a.vrDebug {
-			log.Printf("Y ignored: not in the valley (y=%.1f pos=(%.1f,%.1f) grounded=%v)",
-				a.rigY, a.rigPos[0], a.rigPos[2], a.grounded)
-		}
-		return
-	}
-	if !a.finished && !a.coasterUnlocked {
-		a.respawnAtCourseStart()
-		log.Printf("returned to level %d start (Y)", a.course)
-		return
-	}
-	a.rigPos = mgl32.Vec3{0, 0, 0}
-	a.rigY = 0
-	a.rigYaw = wrapAngle(-a.headYaw())
-	a.prevZ = 0
 	a.vy = 0
 	a.grounded = true
 	a.airJumps = 1
 	a.jumpBuffer, a.dashBuffer = 0, 0
 	a.dashT, a.dashCd, a.carryVel, a.glideVel = 0, 0, mgl32.Vec3{}, mgl32.Vec3{}
 	a.respawnPos = a.rigPos
-	a.respawnY = 0
-	log.Printf("returned to the plaza (Y)")
+	a.respawnY = a.rigY
+}
+
+// setReturnAnchor records where Y will take the player. It only logs when the
+// destination changes, so simply walking around does not spam the log.
+func (a *app) setReturnAnchor(pos mgl32.Vec3, yaw float32, name string) {
+	if a.returnName == name {
+		return
+	}
+	a.returnPos, a.returnYaw, a.returnName = pos, yaw, name
+	log.Printf("return destination: %s at (%.1f, %.1f)", name, pos[0], pos[2])
+}
+
+// ensureReturnAnchor keeps plaza as the state machine's default: before the
+// player has stood on any start platform, Y still has a sane destination.
+func (a *app) ensureReturnAnchor() {
+	if a.returnName == "" {
+		a.returnName, a.returnPos, a.returnYaw = "plaza", mgl32.Vec3{}, 0
+	}
+}
+
+// updateReturnAnchor runs Y's destination state machine: the last start
+// platform the player actually stood on (the plaza, or the start of any
+// course) becomes the destination. Walking the meadow or the lake leaves the
+// destination alone, so someone who walked out of the plaza gate still returns
+// to the plaza rather than to whatever course they had unlocked.
+func (a *app) updateReturnAnchor() {
+	a.ensureReturnAnchor()
+	if a.riding || a.bikeRiding || !a.grounded {
+		return
+	}
+	if plazaDistance(a.rigPos[0], a.rigPos[2]) <= plazaFloorRadius && absf(a.rigY) < 0.3 {
+		a.setReturnAnchor(mgl32.Vec3{0, 0, 0}, 0, "plaza")
+		return
+	}
+	// Course 1 starts on the bridge outside the north gate.
+	if absf(a.rigPos[0]) <= 3 && absf(a.rigPos[2]-scene.RespawnZ) <= 3 && absf(a.rigY) < 0.5 {
+		a.setReturnAnchor(mgl32.Vec3{0, 0, scene.RespawnZ}, 0, "level 1 start")
+		return
+	}
+	for lvl := 2; lvl < len(courseSpawns); lvl++ {
+		s := courseSpawns[lvl]
+		dx, dz := a.rigPos[0]-s.x, a.rigPos[2]-s.z
+		if dx*dx+dz*dz <= 3*3 && absf(a.rigY-s.top) < 0.5 {
+			a.setReturnAnchor(mgl32.Vec3{s.x, s.top, s.z}, s.yaw,
+				fmt.Sprintf("level %d start", lvl))
+			return
+		}
+	}
+}
+
+// tryReturnToPlaza handles Y: while standing or walking on the valley floor or
+// the lake surface it teleports to the recorded start platform. Mid-air and on
+// a vehicle it does nothing.
+func (a *app) tryReturnToPlaza() {
+	a.ensureReturnAnchor()
+	if a.riding || a.bikeRiding {
+		if a.vrDebug {
+			log.Printf("Y ignored: on a vehicle")
+		}
+		return
+	}
+	if !a.grounded || !a.onValleyFloor() {
+		if a.vrDebug {
+			log.Printf("Y ignored: not standing on the ground (grounded=%v y=%.1f)",
+				a.grounded, a.rigY)
+		}
+		return
+	}
+	a.respawnAtReturnAnchor()
+	log.Printf("returned to %s (Y)", a.returnName)
 }
 
 // tickInputBuffers ages the short press buffers once per physics step.
@@ -2032,8 +2072,8 @@ func (a *app) updatePhysics(dt float32) {
 	}
 
 	if a.rigY < voidFloor {
-		log.Printf("fell out of the world — back to the course start")
-		a.respawnAtCourseStart()
+		log.Printf("fell out of the world — back to %s", a.returnName)
+		a.respawnAtReturnAnchor()
 	}
 }
 
