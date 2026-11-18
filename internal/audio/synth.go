@@ -442,6 +442,45 @@ func synthStartle(r *noise) []float32 {
 	return pcm
 }
 
+// synthIgnition is starting the bike: half a second of starter cranking and
+// gear whine, then the engine catches and revs up as the loop takes over.
+func synthIgnition(r *noise) []float32 {
+	const dur = float32(1.1)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	var phase float64
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		x := r.next()
+		lp += 0.25 * (x - lp)
+		if t < 0.5 {
+			// Starter motor: seven cranks a second, each a low compression thud
+			// with a gear whine over it.
+			crank := float32(math.Exp(-9 * math.Mod(float64(t*7), 1)))
+			whine := sinf(twoPi*(260+40*sinf(twoPi*7*t))*t) * 0.10
+			body := sinf(twoPi*42*t)*0.35 + lp*0.8
+			pcm[i] = (body + whine) * crank * 0.9
+			continue
+		}
+		// Engine catches: the firing rate climbs from 10 Hz to 55 Hz.
+		tt := t - 0.5
+		f := 10 + 45*minf(tt/0.45, 1)
+		phase += float64(f / sampleRate)
+		fire := float32(math.Exp(-6 * math.Mod(phase, 1)))
+		body := sinf(twoPi*float32(phase))*0.55 + sinf(2*twoPi*float32(phase))*0.25
+		env := minf(tt/0.03, 1) * (0.55 + 0.45*float32(math.Exp(-1.5*float64(tt))))
+		pcm[i] = (body + lp*0.9) * fire * env * 0.85
+	}
+	// Fade the last 60 ms out so the engine loop can take over without a click.
+	fade := samples(0.06)
+	for i := 0; i < fade && i < n; i++ {
+		pcm[n-1-i] *= float32(i) / float32(fade)
+	}
+	normalize(pcm, 0.80)
+	return pcm
+}
+
 // loopify cross-fades the tail into the head so the buffer loops without a
 // click.
 func loopify(buf []float32, fade int) {
@@ -485,6 +524,13 @@ func toPCM(samples []float32) []int16 {
 
 func maxf(a, b float32) float32 {
 	if a > b {
+		return a
+	}
+	return b
+}
+
+func minf(a, b float32) float32 {
+	if a < b {
 		return a
 	}
 	return b

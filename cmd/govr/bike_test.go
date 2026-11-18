@@ -130,6 +130,26 @@ func TestBikeHitsOnlyInsideFootprint(t *testing.T) {
 	}
 }
 
+// TestBikeLeanMovesTheHeadWithTheBike: cornering tips bike and rider about the
+// tyre contact line, so the head shifts sideways; a crash tumble still spins in
+// place around the head.
+func TestBikeLeanMovesTheHeadWithTheBike(t *testing.T) {
+	a := &app{viewRoll: -0.45}
+	head := a.player().Mul4x1(mgl32.Vec4{0, 1.6, 0, 1}).Vec3()
+	if absf(head[0]) < 0.4 {
+		t.Fatalf("leaning only rolled the view; the head did not move with the bike (x=%.2f)", head[0])
+	}
+	if head[1] > 1.5 {
+		t.Fatalf("the leaning head did not dip: y=%.2f", head[1])
+	}
+
+	b := &app{crashFlipT: 0.5, viewRoll: -0.45, viewTilt: 0.2}
+	ch := b.player().Mul4x1(mgl32.Vec4{0, 1.6, 0, 1}).Vec3()
+	if absf(ch[0]) > 0.01 || absf(ch[2]) > 0.01 {
+		t.Fatalf("the crash tumble should spin in place, head moved to x=%.2f z=%.2f", ch[0], ch[2])
+	}
+}
+
 // TestCrashFlipReachesTheView guards that the tumble is actually applied to the
 // render transform, not just ticked in a counter.
 func TestCrashFlipReachesTheView(t *testing.T) {
@@ -269,16 +289,24 @@ func TestBikeSpooksNearbyAnimalsAway(t *testing.T) {
 	if an.pos[0] <= before {
 		t.Fatalf("the animal did not run away: x %.2f -> %.2f", before, an.pos[0])
 	}
+	if moved := an.pos[0] - before; moved < 1.0 {
+		t.Fatalf("the animal ambled away at %.2f m per 0.2 s; it should bolt", moved)
+	}
 
-	// Far away, or with a slow bike, nothing happens.
-	far := animal{pos: mgl32.Vec3{40, 0, 0}, grazing: true}
-	a.scareFromBike(&far, 20)
+	// The bike spooks animals from far off, but not from beyond the range.
+	mid := animal{pos: mgl32.Vec3{30, 0, 0}, grazing: true}
+	a.scareFromBike(&mid, 40)
+	if mid.flee <= 0 {
+		t.Fatalf("a bike 30 m away should already spook the animal")
+	}
+	far := animal{pos: mgl32.Vec3{45, 0, 0}, grazing: true}
+	a.scareFromBike(&far, 50)
 	if far.flee > 0 {
-		t.Fatalf("a bike 40 m away spooked the animal")
+		t.Fatalf("a bike 45 m away spooked the animal")
 	}
 	a.bikeSpeed = 1
 	near := animal{pos: mgl32.Vec3{2, 0, 0}, grazing: true}
-	a.scareFromBike(&near, 30)
+	a.scareFromBike(&near, 60)
 	if near.flee > 0 {
 		t.Fatalf("a crawling bike spooked the animal")
 	}

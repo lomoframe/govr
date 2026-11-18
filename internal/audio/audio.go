@@ -32,9 +32,10 @@ const (
 	Splash
 	Crash
 	Startle
+	Ignition
 )
 
-const clipCount = 12
+const clipCount = 13
 
 var (
 	ready   bool
@@ -70,6 +71,7 @@ func Init() error {
 	buffers[Splash] = upload(synthSplash(rng))
 	buffers[Crash] = upload(synthCrash(rng))
 	buffers[Startle] = upload(synthStartle(rng))
+	buffers[Ignition] = upload(synthIgnition(rng))
 
 	C.govr_audio_wind_buffer(wind)
 	C.govr_audio_wind(0, 1)

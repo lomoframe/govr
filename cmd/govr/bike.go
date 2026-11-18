@@ -25,9 +25,10 @@ const (
 	bikeBrake    = 16.0 // m/s² at full brake
 	bikeRadius   = 0.55 // collision footprint around the bike
 	bikeSeatDrop = 0.45 // the rig sinks this much so the view sits at seat height
-	// bikeSeatBack puts the rider's eyes behind the tank instead of over it, so
-	// the handlebars do not fill the view.
-	bikeSeatBack  = 0.25
+	// bikeSeatBack is how far the rider's eyes sit behind the bike's centre;
+	// the player asked for the view a little further forward, so it is only a
+	// hand's width behind the tank now.
+	bikeSeatBack  = 0.10
 	bikeMountDist = 2.0
 	// Leaving the seat keeps most of the bike's speed, like the coaster jump.
 	bikeDismountKeep = 0.75
@@ -130,23 +131,23 @@ func bikeSweep(obstacles []scene.Obstacle, x0, z0, x1, z1 float32) (scene.Obstac
 // one line, and one alarm cry is allowed per short window so ten sheep do not
 // all bleat on the same frame.
 func (a *app) scareFromBike(an *animal, now float64) {
-	if !a.bikeRiding || a.bikeSpeed < 2.5 || an.flee > 0 {
+	if !a.bikeRiding || a.bikeSpeed < 1.5 || an.flee > 0 {
 		return
 	}
-	const spookRange float32 = 15
+	const spookRange float32 = 35
 	dx := an.pos[0] - a.bikePos[0]
 	dz := an.pos[2] - a.bikePos[2]
 	if dx*dx+dz*dz > spookRange*spookRange {
 		return
 	}
-	an.flee = 2.2
+	an.flee = 3.0
 	an.grazing = false
 	d := float32(math.Hypot(float64(dx), float64(dz)))
 	if d < 0.01 {
 		dx, dz, d = 1, 0, 1
 	}
 	ang := float32(math.Atan2(float64(dx/d), float64(dz/d))) + (a.rng.Float32()*2-1)*0.6
-	r := 7 + a.rng.Float32()*6
+	r := 14 + a.rng.Float32()*10
 	an.target = mgl32.Vec3{an.pos[0] + sinf(ang)*r, 0, an.pos[2] + cosf(ang)*r}
 	if now >= a.startleCd {
 		a.startleCd = now + 0.3
@@ -169,7 +170,7 @@ func (a *app) stepFlee(an *animal, dt float32) {
 	}
 	wantYaw := float32(math.Atan2(float64(-dx), float64(-dz)))
 	an.yaw = wrapAngle(an.yaw + wrapAngle(wantYaw-an.yaw)*minf(1, 8*dt))
-	step := maxf(3.2, an.speed*5) * dt
+	step := maxf(5.5, an.speed*5) * dt
 	an.pos[0] += dx / d * step
 	an.pos[2] += dz / d * step
 	an.phase += step * 9
@@ -193,11 +194,12 @@ func (a *app) checkBikeBoard(now float64) {
 	if absf(a.rigY-a.bikePos[1]) > 1.4 {
 		return
 	}
-	a.mountBike()
+	a.mountBike(now)
 }
 
-func (a *app) mountBike() {
+func (a *app) mountBike(now float64) {
 	a.bikeRiding = true
+	a.bikeStartedAt = now
 	a.bikeSpeed = 0
 	a.bikeSteer = 0
 	a.bikeLean = 0
@@ -212,6 +214,7 @@ func (a *app) mountBike() {
 	a.vy = 0
 	a.grounded = true
 	a.inputDir = mgl32.Vec3{}
+	audio.Play(audio.Ignition, 0.85)
 	log.Printf("motorcycle: boarded at (%.1f, %.1f)", a.bikePos[0], a.bikePos[2])
 }
 

@@ -119,6 +119,7 @@ type app struct {
 	bikePrevThr   float32
 	bikePrevBrake float32
 	bikeSplashT   float32
+	bikeStartedAt float64
 	bikeSplash    *gfx.Splash
 	obstacles     []scene.Obstacle
 	startleCd     float64
@@ -450,7 +451,7 @@ func main() {
 		a.updateViewFlip(a.dt)
 		a.updateFireworks(glfw.GetTime())
 		a.updateGoalNeon()
-		a.updateAudio(a.dt)
+		a.updateAudio(a.dt, glfw.GetTime())
 		a.updateAnimals(a.dt)
 		a.pushAnimals()
 		a.pushProps(float32(glfw.GetTime()))
@@ -1627,7 +1628,7 @@ func (a *app) updateFireworks(now float64) {
 
 // updateAudio keeps the glide wind in step with the player and plays a boom
 // for every firework burst.
-func (a *app) updateAudio(dt float32) {
+func (a *app) updateAudio(dt float32, now float64) {
 	if a.fireworks != nil {
 		if n := a.fireworks.Explosions(); n != a.lastBoom {
 			a.lastBoom = n
@@ -1674,13 +1675,25 @@ func (a *app) updateAudio(dt float32) {
 	if a.bikeRiding {
 		v := a.bikeSpeed
 		if a.bikeWet {
-			engineGain = minf(0.18, 0.08+0.012*v)
-			enginePitch = 0.75 + 0.02*v
+			engineGain = minf(0.24, 0.10+0.014*v)
+			enginePitch = 0.75 + 0.022*v
 			waterGain = minf(0.34, 0.08+0.030*v)
 			waterPitch = 0.80 + 0.030*v
 		} else {
-			engineGain = minf(0.32, 0.10+0.010*v+0.06*a.bikeThrottle)
-			enginePitch = 0.78 + 0.020*v + 0.10*a.bikeThrottle
+			// Engine roar: louder and higher-revving than a putter, so the ride
+			// reads as a motorcycle even over the wind loop.
+			engineGain = minf(0.52, 0.14+0.013*v+0.11*a.bikeThrottle)
+			enginePitch = 0.78 + 0.028*v + 0.12*a.bikeThrottle
+		}
+		// The ignition clip runs for about a second; the loop fades in behind it
+		// as the engine catches instead of idling over the starter.
+		if age := now - a.bikeStartedAt; age < 1.05 {
+			warm := float32(0)
+			if age > 0.45 {
+				warm = float32((age - 0.45) / 0.6)
+			}
+			engineGain *= warm
+			waterGain *= warm
 		}
 	}
 	audio.SetEngineLoop(engineGain, enginePitch)
@@ -2195,12 +2208,17 @@ func (a *app) player() mgl32.Mat4 {
 	m := mgl32.Translate3D(a.rigPos[0], a.rigY, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
 	// Cornering lean and the crash tumble rotate the view around head height, so
 	// the horizon tilts without the player's head being swung through space.
-	if a.viewRoll != 0 || a.viewTilt != 0 {
+	if a.crashFlipT > 0 {
+		// A crash tumbles the view in place around the rider's head.
 		const headY float32 = 1.6
 		m = m.Mul4(mgl32.Translate3D(0, headY, 0)).
 			Mul4(mgl32.HomogRotate3DX(a.viewTilt)).
 			Mul4(mgl32.HomogRotate3DZ(a.viewRoll)).
 			Mul4(mgl32.Translate3D(0, -headY, 0))
+	} else if a.viewRoll != 0 {
+		// Cornering: bike and rider tip together about the tyre contact line, so
+		// the head also shifts sideways with the bike instead of only rolling.
+		m = m.Mul4(mgl32.HomogRotate3DZ(a.viewRoll))
 	}
 	return m
 }
