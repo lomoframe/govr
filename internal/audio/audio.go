@@ -26,9 +26,15 @@ const (
 	Accel
 	Brake
 	Footstep
+	// Engine and Water are loops driven with SetEngineLoop / SetWaterLoop.
+	Engine
+	Water
+	Splash
+	Crash
+	Startle
 )
 
-const clipCount = 7
+const clipCount = 12
 
 var (
 	ready   bool
@@ -57,9 +63,20 @@ func Init() error {
 	buffers[Accel] = upload(synthAccel(rng))
 	buffers[Brake] = upload(synthBrake(rng))
 	buffers[Footstep] = upload(synthFootstep(rng))
+	engine := upload(synthEngine(rng))
+	water := upload(synthWater(rng))
+	buffers[Engine] = engine
+	buffers[Water] = water
+	buffers[Splash] = upload(synthSplash(rng))
+	buffers[Crash] = upload(synthCrash(rng))
+	buffers[Startle] = upload(synthStartle(rng))
 
 	C.govr_audio_wind_buffer(wind)
 	C.govr_audio_wind(0, 1)
+	C.govr_audio_engine_buffer(engine)
+	C.govr_audio_engine(0, 1)
+	C.govr_audio_water_buffer(water)
+	C.govr_audio_water(0, 1)
 	ready = true
 	return nil
 }
@@ -94,15 +111,37 @@ func Play(clip Clip, gain float32) {
 		return
 	}
 	pitch := float32(1)
-	if clip == Firework {
+	switch clip {
+	case Firework:
 		// Vary the pitch of bursts a little so a long show does not loop
 		// verbatim.
 		pitch = 0.9 + 0.2*(0.5+0.5*rng.next())
-	}
-	if clip == Footstep {
+	case Footstep:
 		pitch = 0.92 + 0.14*(0.5+0.5*rng.next())
+	case Startle:
+		// A herd does not bleat in unison.
+		pitch = 0.82 + 0.36*(0.5+0.5*rng.next())
+	case Splash:
+		pitch = 0.85 + 0.3*(0.5+0.5*rng.next())
 	}
 	C.govr_audio_play(buf, C.float(gain), C.float(pitch))
+}
+
+// SetEngineLoop drives the motorcycle engine loop: gain 0 silences it, pitch
+// follows the revs.
+func SetEngineLoop(gain, pitch float32) {
+	if !ready {
+		return
+	}
+	C.govr_audio_engine(C.float(clamp(gain, 0, 1)), C.float(clamp(pitch, 0.5, 2)))
+}
+
+// SetWaterLoop drives the wading/splash loop used while crossing the lake.
+func SetWaterLoop(gain, pitch float32) {
+	if !ready {
+		return
+	}
+	C.govr_audio_water(C.float(clamp(gain, 0, 1)), C.float(clamp(pitch, 0.5, 2)))
 }
 
 // Wind drives the looping wind loop: gain 0 is silent, pitch scales its speed.

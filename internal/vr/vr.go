@@ -97,6 +97,7 @@ type Actions struct {
 	MoveX, MoveY float32
 	TurnX        float32
 	Trigger      float32
+	Brake        float32
 	Jump, Dash   bool
 	Back         bool
 }
@@ -105,9 +106,9 @@ type Actions struct {
 // loaded (or the action set is not active), in which case callers fall back to
 // Controller().
 func ReadActions() (Actions, bool) {
-	var moveX, moveY, turnX, trigger C.float
+	var moveX, moveY, turnX, trigger, brake C.float
 	var jump, dash, back C.int
-	if C.govr_vr_actions(&moveX, &moveY, &turnX, &trigger, &jump, &dash, &back) != 1 {
+	if C.govr_vr_actions(&moveX, &moveY, &turnX, &trigger, &brake, &jump, &dash, &back) != 1 {
 		return Actions{}, false
 	}
 	return Actions{
@@ -115,6 +116,7 @@ func ReadActions() (Actions, bool) {
 		MoveY:   float32(moveY),
 		TurnX:   float32(turnX),
 		Trigger: float32(trigger),
+		Brake:   float32(brake),
 		Jump:    jump != 0,
 		Dash:    dash != 0,
 		Back:    back != 0,

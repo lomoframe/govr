@@ -7,7 +7,7 @@
 
 #include <stdio.h>
 
-#define MAX_BUFFERS 8
+#define MAX_BUFFERS 16
 #define ONESHOT_SOURCES 8
 
 static ALCdevice *g_dev;
@@ -18,6 +18,8 @@ static ALuint g_oneshot[ONESHOT_SOURCES];
 static int g_next_oneshot;
 static ALuint g_wind;
 static ALuint g_solo;
+static ALuint g_engine;
+static ALuint g_water;
 
 static void set_err(char *err, int errlen, const char *msg) {
     if (err != NULL && errlen > 0) {
@@ -50,6 +52,14 @@ int govr_audio_open(char *err, int errlen) {
     alSourcei(g_wind, AL_SOURCE_RELATIVE, AL_TRUE);
     alSourcei(g_wind, AL_LOOPING, AL_TRUE);
     alSourcef(g_wind, AL_GAIN, 0.0f);
+    alGenSources(1, &g_engine);
+    alSourcei(g_engine, AL_SOURCE_RELATIVE, AL_TRUE);
+    alSourcei(g_engine, AL_LOOPING, AL_TRUE);
+    alSourcef(g_engine, AL_GAIN, 0.0f);
+    alGenSources(1, &g_water);
+    alSourcei(g_water, AL_SOURCE_RELATIVE, AL_TRUE);
+    alSourcei(g_water, AL_LOOPING, AL_TRUE);
+    alSourcef(g_water, AL_GAIN, 0.0f);
     return 1;
 }
 
@@ -63,6 +73,10 @@ void govr_audio_close(void) {
     alDeleteSources(1, &g_wind);
     alSourceStop(g_solo);
     alDeleteSources(1, &g_solo);
+    alSourceStop(g_engine);
+    alDeleteSources(1, &g_engine);
+    alSourceStop(g_water);
+    alDeleteSources(1, &g_water);
     if (g_buffer_count > 0) {
         alDeleteBuffers(g_buffer_count, g_buffers);
     }
@@ -130,4 +144,43 @@ void govr_audio_wind(float gain, float pitch) {
     if (state != AL_PLAYING) {
         alSourcePlay(g_wind);
     }
+}
+
+void govr_audio_engine_buffer(unsigned int buffer) {
+    if (g_ctx == NULL) {
+        return;
+    }
+    alSourcei(g_engine, AL_BUFFER, (ALint)buffer);
+}
+
+void govr_audio_water_buffer(unsigned int buffer) {
+    if (g_ctx == NULL) {
+        return;
+    }
+    alSourcei(g_water, AL_BUFFER, (ALint)buffer);
+}
+
+/* Drives one of the extra loops (engine, water). gain 0 silences it. */
+static void set_loop(ALuint src, float gain, float pitch) {
+    alSourcef(src, AL_GAIN, gain);
+    alSourcef(src, AL_PITCH, pitch);
+    ALint state = 0;
+    alGetSourcei(src, AL_SOURCE_STATE, &state);
+    if (state != AL_PLAYING) {
+        alSourcePlay(src);
+    }
+}
+
+void govr_audio_engine(float gain, float pitch) {
+    if (g_ctx == NULL) {
+        return;
+    }
+    set_loop(g_engine, gain, pitch);
+}
+
+void govr_audio_water(float gain, float pitch) {
+    if (g_ctx == NULL) {
+        return;
+    }
+    set_loop(g_water, gain, pitch);
 }

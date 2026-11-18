@@ -17,11 +17,11 @@ void govr_vr_shutdown(void);
  * legacy button enum does not expose (the right-hand X). Returns 1 on success
  * and leaves a reason in err otherwise. */
 int govr_vr_init_actions(const char *manifest_path, char *err, int errlen);
-/* Reads the action set: stick/turn axes, trigger pull and the jump/dash
- * buttons. Returns 1 when actions are live, 0 when the app should fall back to
- * legacy controller state. */
-int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, int *jump,
-                    int *dash, int *back);
+/* Reads the action set: stick/turn axes, trigger and brake pulls, and the
+ * jump/dash buttons. Returns 1 when actions are live, 0 when the app should
+ * fall back to legacy controller state. */
+int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, float *brake,
+                    int *jump, int *dash, int *back);
 
 void govr_vr_render_size(int *w, int *h);
 

@@ -21,6 +21,7 @@ vr::VRActionSetHandle_t g_actionSet = vr::k_ulInvalidActionSetHandle;
 vr::VRActionHandle_t g_actMove = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actTurn = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actTrigger = vr::k_ulInvalidActionHandle;
+vr::VRActionHandle_t g_actBrake = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actJump = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actDash = vr::k_ulInvalidActionHandle;
 vr::VRActionHandle_t g_actBack = vr::k_ulInvalidActionHandle;
@@ -116,6 +117,7 @@ int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
         {"/actions/govr/in/move", &g_actMove, "move"},
         {"/actions/govr/in/turn", &g_actTurn, "turn"},
         {"/actions/govr/in/trigger", &g_actTrigger, "trigger"},
+        {"/actions/govr/in/brake", &g_actBrake, "brake"},
         {"/actions/govr/in/jump", &g_actJump, "jump"},
         {"/actions/govr/in/dash", &g_actDash, "dash"},
         {"/actions/govr/in/back", &g_actBack, "back"},
@@ -139,8 +141,8 @@ int govr_vr_init_actions(const char *manifest_path, char *err, int errlen) {
     return 1;
 }
 
-int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, int *jump,
-                    int *dash, int *back) {
+int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger, float *brake,
+                    int *jump, int *dash, int *back) {
     if (move_x != nullptr) {
         *move_x = 0.0f;
     }
@@ -153,6 +155,9 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
     if (trigger != nullptr) {
         *trigger = 0.0f;
     }
+    if (brake != nullptr) {
+        *brake = 0.0f;
+    }
     if (jump != nullptr) {
         *jump = 0;
     }
@@ -163,7 +168,8 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
         *back = 0;
     }
     if (!g_actionsReady || move_x == nullptr || move_y == nullptr || turn_x == nullptr ||
-        trigger == nullptr || jump == nullptr || dash == nullptr || back == nullptr) {
+        trigger == nullptr || brake == nullptr || jump == nullptr || dash == nullptr ||
+        back == nullptr) {
         return 0;
     }
     vr::IVRInput *input = vr::VRInput();
@@ -194,6 +200,10 @@ int govr_vr_actions(float *move_x, float *move_y, float *turn_x, float *trigger,
     if (input->GetAnalogActionData(g_actTrigger, &analog, sizeof(analog), handle) == vr::VRInputError_None &&
         analog.bActive) {
         *trigger = analog.x;
+    }
+    if (input->GetAnalogActionData(g_actBrake, &analog, sizeof(analog), handle) == vr::VRInputError_None &&
+        analog.bActive) {
+        *brake = analog.x;
     }
 
     // The combined action can be inactive for a frame while one controller is

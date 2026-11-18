@@ -31,6 +31,15 @@
             },
             {
                "inputs": {
+                  "pull": {
+                     "output": "/actions/govr/in/brake"
+                  }
+               },
+               "mode": "trigger",
+               "path": "/user/hand/left/input/trigger"
+            },
+            {
+               "inputs": {
                   "click": {
                      "output": "/actions/govr/in/jump"
                   }

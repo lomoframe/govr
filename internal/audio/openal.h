@@ -28,6 +28,14 @@ void govr_audio_play_solo(unsigned int buffer, float gain);
 /* Drives the looping wind source: gain 0 silences it. pitch scales the loop. */
 void govr_audio_wind(float gain, float pitch);
 
+/* Sets the buffer played by the looping engine / water sources. */
+void govr_audio_engine_buffer(unsigned int buffer);
+void govr_audio_water_buffer(unsigned int buffer);
+
+/* Drives the looping engine and water sources: gain 0 silences them. */
+void govr_audio_engine(float gain, float pitch);
+void govr_audio_water(float gain, float pitch);
+
 #ifdef __cplusplus
 }
 #endif

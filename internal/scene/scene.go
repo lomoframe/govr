@@ -67,6 +67,14 @@ type Platform struct {
 	Obstacle bool
 }
 
+// Obstacle is a solid round thing on the meadow (a tree trunk, a boulder, a
+// tent) that the motorcycle must not drive through. The valley props are baked
+// into one static mesh, so their footprints are recorded here while it is built.
+type Obstacle struct {
+	X, Z   float32
+	Radius float32
+}
+
 // Scene is a set of parts plus the lighting and sky settings they expect.
 type Scene struct {
 	Parts     []Part
@@ -74,7 +82,9 @@ type Scene struct {
 	// Rings are boost hoops the player flies through; they are triggers, not
 	// collidable geometry.
 	Rings []Ring
-	Name  string
+	// Obstacles are the meadow's solid props, for vehicle collision.
+	Obstacles []Obstacle
+	Name      string
 	// Panorama is drawn on the sky shell when set; nil keeps the vertex-colour
 	// gradient dome.
 	Panorama *Panorama

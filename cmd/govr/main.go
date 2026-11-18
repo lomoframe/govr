@@ -99,25 +99,53 @@ type app struct {
 	coasterCar      int
 	gliderMesh      int
 	coasterUnlocked bool
-	riding          bool
-	rideS, rideV    float32
-	rideT           float32
-	rideThrottle    float32
-	rideBraking     bool
-	rideStopped     bool
-	rideStopAt      float64
-	rideModel       mgl32.Mat4
-	rideJumpHeld    bool
-	coasterCd       float64
-	finished        bool
-	rng             *rand.Rand
-	dashHeld        bool
-	backHeld        bool
-	vrDebug         bool
-	lastDebug       float64
-	dbgStick        [2]float32
-	dbgMove         mgl32.Vec3
-	dbgYawStart     float32
+
+	// Motorcycle: parked on the meadow below the east gate.
+	bikeMesh      int
+	bikePos       mgl32.Vec3
+	bikeYaw       float32
+	bikeSpeed     float32
+	bikeSteer     float32
+	bikeLean      float32
+	bikeThrottle  float32
+	bikeRiding    bool
+	bikeWet       bool
+	bikeFallen    bool
+	bikeFallRoll  float32
+	bikeFallYaw   float32
+	bikeRightAt   float64
+	bikeCd        float64
+	bikeJumpHeld  bool
+	bikePrevThr   float32
+	bikePrevBrake float32
+	bikeSplashT   float32
+	bikeSplash    *gfx.Splash
+	obstacles     []scene.Obstacle
+	startleCd     float64
+	// Crash camera: a full roll while the rider is thrown off the bike.
+	viewRoll     float32
+	viewTilt     float32
+	crashFlipT   float32
+	crashFlipDir float32
+	riding       bool
+	rideS, rideV float32
+	rideT        float32
+	rideThrottle float32
+	rideBraking  bool
+	rideStopped  bool
+	rideStopAt   float64
+	rideModel    mgl32.Mat4
+	rideJumpHeld bool
+	coasterCd    float64
+	finished     bool
+	rng          *rand.Rand
+	dashHeld     bool
+	backHeld     bool
+	vrDebug      bool
+	lastDebug    float64
+	dbgStick     [2]float32
+	dbgMove      mgl32.Vec3
+	dbgYawStart  float32
 }
 
 // defaultWindowMSAA keeps the desktop window antialiased, except on arm64:
@@ -148,6 +176,7 @@ func main() {
 	orbitCam := flag.Bool("orbit", false, "desktop only: use the orbit preview camera instead of following the player")
 	coasterStart := flag.Bool("coaster", false, "debug: start at the south-gate coaster station with it unlocked")
 	coasterAt := flag.Float64("coaster-at", 0, "debug: start the coaster ride at this track distance in metres")
+	bikeStart := flag.Bool("bike", false, "debug: start on the meadow a few metres behind the motorcycle")
 	flag.Parse()
 
 	// The binding ships GLFW 3.3 statically, which only knows the X11 backend.
@@ -233,6 +262,17 @@ func main() {
 	a.coasterPath = scene.Coaster()
 	a.coasterCar = -1
 	a.gliderMesh = -1
+	a.bikeMesh = -1
+	if backdrop != nil {
+		a.obstacles = backdrop.Obstacles
+	}
+	sx, sz, syaw := scene.MotorcycleSpawn()
+	if top, ok := scene.ValleyTop(sx, sz); ok {
+		a.bikePos = mgl32.Vec3{sx, top, sz}
+	} else {
+		a.bikePos = mgl32.Vec3{sx, 0, sz}
+	}
+	a.bikeYaw = syaw
 	if a.renderer != nil {
 		if car, err := a.renderer.AddProp(scene.CoasterCar()); err == nil {
 			a.coasterCar = car
@@ -244,6 +284,16 @@ func main() {
 		} else {
 			log.Printf("glider: %v", err)
 		}
+		if bike, err := a.renderer.AddProp(scene.MotorcycleMesh()); err == nil {
+			a.bikeMesh = bike
+		} else {
+			log.Printf("motorcycle mesh: %v", err)
+		}
+	}
+	if splash, err := gfx.NewSplash(); err == nil {
+		a.bikeSplash = splash
+	} else {
+		log.Printf("splash particles: %v", err)
 	}
 	a.rideModel = mgl32.Ident4()
 	if *coasterStart {
@@ -263,6 +313,18 @@ func main() {
 
 	if a.renderer != nil {
 		a.renderer.SetCoasterVisible(a.coasterUnlocked)
+	}
+
+	if *bikeStart {
+		// Three-quarters view from behind-left, so the bike's silhouette reads.
+		a.rigPos = mgl32.Vec3{a.bikePos[0] - 2.6, a.bikePos[1], a.bikePos[2] + 2.4}
+		a.rigY = a.bikePos[1]
+		a.rigYaw = float32(math.Atan2(-2.6, 2.4))
+		a.prevZ = a.rigPos[2]
+		a.grounded = true
+		a.respawnPos = a.rigPos
+		a.respawnY = a.rigY
+		log.Printf("bike debug start: motorcycle at (%.1f, %.1f)", a.bikePos[0], a.bikePos[2])
 	}
 
 	if *startLevel != 1 {
@@ -367,6 +429,11 @@ func main() {
 		}
 		if a.riding {
 			a.updateCoaster(a.dt)
+		} else if a.bikeRiding {
+			if a.updateBike(a.dt, glfw.GetTime()) {
+				// The rider jumped off or crashed: fall with the thrown momentum.
+				a.updatePhysics(a.dt)
+			}
 		} else {
 			if a.vrActive {
 				a.updateFromController(a.dt)
@@ -377,7 +444,10 @@ func main() {
 			a.checkGoal()
 			a.updateWarp()
 			a.checkCoasterBoard()
+			a.checkBikeBoard(glfw.GetTime())
+			a.updateBikeIdle(a.dt, glfw.GetTime())
 		}
+		a.updateViewFlip(a.dt)
 		a.updateFireworks(glfw.GetTime())
 		a.updateGoalNeon()
 		a.updateAudio(a.dt)
@@ -386,6 +456,9 @@ func main() {
 		a.pushProps(float32(glfw.GetTime()))
 		if a.fireworks != nil {
 			a.fireworks.Update(a.dt)
+		}
+		if a.bikeSplash != nil {
+			a.bikeSplash.Update(a.dt)
 		}
 
 		if a.vrActive {
@@ -576,6 +649,8 @@ type animal struct {
 	timer    float32
 	target   mgl32.Vec3
 	phase    float32
+	// flee counts down while the animal bolts away from a moving motorcycle.
+	flee float32
 }
 
 // balloon is one runtime hot-air balloon drifting over the valley.
@@ -769,6 +844,11 @@ func (a *app) updateAnimals(dt float32) {
 			a.moveFlyer(an, dt)
 			continue
 		}
+		a.scareFromBike(an, glfw.GetTime())
+		if an.flee > 0 {
+			a.stepFlee(an, dt)
+			continue
+		}
 		want := float32(0)
 		if an.grazing {
 			want = grazePitch
@@ -877,6 +957,20 @@ func (a *app) pushProps(t float32) {
 			m = coasterModel(a.coasterPath.At(0))
 		}
 		draws = append(draws, gfx.PropDraw{Mesh: a.coasterCar, Matrix: m, MatrixSet: true, Transparent: true, Alpha: 0.35})
+	}
+	if a.bikeMesh >= 0 {
+		yaw, roll := a.bikeYaw, float32(0)
+		if a.bikeFallen {
+			yaw, roll = a.bikeFallYaw, a.bikeFallRoll
+		} else if a.bikeRiding {
+			roll = a.bikeLean
+		}
+		draws = append(draws, gfx.PropDraw{
+			Mesh: a.bikeMesh,
+			Pos:  [3]float32{a.bikePos[0], a.bikePos[1], a.bikePos[2]},
+			Yaw:  yaw,
+			Roll: roll,
+		})
 	}
 	for _, b := range a.balloons {
 		pos, yaw, roll, pitch := b.spot.At(t)
@@ -1544,7 +1638,14 @@ func (a *app) updateAudio(dt float32) {
 	}
 
 	target, pitch := float32(0), float32(1)
-	if a.riding {
+	if a.bikeRiding {
+		// A little wind over the rider on top of the engine loop.
+		target = 0.04 + 0.007*a.bikeSpeed
+		if target > 0.22 {
+			target = 0.22
+		}
+		pitch = 0.9 + 0.012*a.bikeSpeed
+	} else if a.riding {
 		target = 0.08 + 0.006*a.rideV
 		if target > 0.30 {
 			target = 0.30
@@ -1566,7 +1667,26 @@ func (a *app) updateAudio(dt float32) {
 	a.windPitch += (pitch - a.windPitch) * blend
 	audio.Wind(a.windGain, a.windPitch)
 
-	if !a.riding && a.grounded && !a.gliding() && a.inputDir.Len() > 0.5 {
+	// Motorcycle: the engine loop carries the throttle and speed; the water loop
+	// only speaks while the bike is actually on the lake.
+	engineGain, enginePitch := float32(0), float32(1)
+	waterGain, waterPitch := float32(0), float32(1)
+	if a.bikeRiding {
+		v := a.bikeSpeed
+		if a.bikeWet {
+			engineGain = minf(0.18, 0.08+0.012*v)
+			enginePitch = 0.75 + 0.02*v
+			waterGain = minf(0.34, 0.08+0.030*v)
+			waterPitch = 0.80 + 0.030*v
+		} else {
+			engineGain = minf(0.32, 0.10+0.010*v+0.06*a.bikeThrottle)
+			enginePitch = 0.78 + 0.020*v + 0.10*a.bikeThrottle
+		}
+	}
+	audio.SetEngineLoop(engineGain, enginePitch)
+	audio.SetWaterLoop(waterGain, waterPitch)
+
+	if !a.riding && !a.bikeRiding && a.grounded && !a.gliding() && a.inputDir.Len() > 0.5 {
 		a.stepTimer -= dt
 		if a.stepTimer <= 0 {
 			gain := float32(0.16)
@@ -2072,7 +2192,17 @@ func (a *app) player() mgl32.Mat4 {
 	if a.riding {
 		return a.rideModel
 	}
-	return mgl32.Translate3D(a.rigPos[0], a.rigY, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
+	m := mgl32.Translate3D(a.rigPos[0], a.rigY, a.rigPos[2]).Mul4(mgl32.HomogRotate3DY(a.rigYaw))
+	// Cornering lean and the crash tumble rotate the view around head height, so
+	// the horizon tilts without the player's head being swung through space.
+	if a.viewRoll != 0 || a.viewTilt != 0 {
+		const headY float32 = 1.6
+		m = m.Mul4(mgl32.Translate3D(0, headY, 0)).
+			Mul4(mgl32.HomogRotate3DX(a.viewTilt)).
+			Mul4(mgl32.HomogRotate3DZ(a.viewRoll)).
+			Mul4(mgl32.Translate3D(0, -headY, 0))
+	}
+	return m
 }
 
 // plazaCentre and plazaRadius keep the player inside the walls.
@@ -2110,6 +2240,9 @@ func (a *app) renderEyes() {
 		if a.fireworks != nil {
 			a.fireworks.Draw(view, proj)
 		}
+		if a.bikeSplash != nil {
+			a.bikeSplash.Draw(view, proj)
+		}
 		// MSAA targets have to be resolved into the texture the compositor
 		// samples; with -msaa 0 this is a no-op.
 		rt.Resolve()
@@ -2140,6 +2273,9 @@ func (a *app) renderWindow() {
 	if a.fireworks != nil {
 		a.fireworks.Draw(view, proj)
 	}
+	if a.bikeSplash != nil {
+		a.bikeSplash.Draw(view, proj)
+	}
 }
 
 // windowCamera follows the player by default: with a headset it mirrors the
@@ -2161,14 +2297,12 @@ func (a *app) windowCamera() (mgl32.Mat4, mgl32.Vec3, float32) {
 			return m.Inv(), eye, float32(90 * math.Pi / 180)
 		}
 	}
-	eye := mgl32.Vec3{a.rigPos[0], a.rigY + 1.65, a.rigPos[2]}
-	cp := float32(math.Cos(float64(a.viewPitch)))
-	dir := mgl32.Vec3{
-		-float32(math.Sin(float64(a.rigYaw))) * cp,
-		float32(math.Sin(float64(a.viewPitch))),
-		-float32(math.Cos(float64(a.rigYaw))) * cp,
-	}
-	return mgl32.LookAtV(eye, eye.Add(dir), mgl32.Vec3{0, 1, 0}), eye, float32(70 * math.Pi / 180)
+	// Desktop first person: the rig transform already carries the yaw and the
+	// lean/tumble roll, so only the look pitch and the eye height are added here.
+	base := a.player().Mul4(mgl32.Translate3D(0, 1.65, 0))
+	look := base.Mul4(mgl32.HomogRotate3DX(a.viewPitch))
+	eye := base.Mul4x1(mgl32.Vec4{0, 0, 0, 1}).Vec3()
+	return look.Inv(), eye, float32(70 * math.Pi / 180)
 }
 
 // captureEye dumps an eye texture once so the VR content can be inspected

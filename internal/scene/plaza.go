@@ -166,13 +166,15 @@ func Plaza() *Scene {
 
 	// --- valley backdrop ----------------------------------------------------
 	// Everything below floats: the plaza and the courses hang in the sky and the
-	// landscape is scenery, never a collidable surface.
+	// landscape is scenery, never a collidable surface. The trees, boulders and
+	// tents also record their footprints so the motorcycle can run into them.
+	var obstacles []Obstacle
 	addValleyFloor(&valley)
 	addValleyPath(&valley)
-	scatter(&foliage, 350, 101, addTree)
+	scatterObstacles(&foliage, 350, 101, addTree, &obstacles, treeObstacleRadius)
 	scatter(&foliage, 220, 211, addBush)
-	scatter(&foliage, 120, 307, addRock)
-	addCamps(&foliage, &fire)
+	scatterObstacles(&foliage, 120, 307, addRock, &obstacles, rockObstacleRadius)
+	addCamps(&foliage, &fire, &obstacles)
 	addFlowers(&foliage)
 	addCreek(&foliage)
 	addFence(&foliage)
@@ -184,6 +186,7 @@ func Plaza() *Scene {
 	// a player who walks out of that gate lands.
 	const creditX, creditZ float32 = 16.5, -11.5
 	addTree(&foliage, 18.9, -9.4, 90210)
+	obstacles = append(obstacles, Obstacle{X: 18.9, Z: -9.4, Radius: treeObstacleRadius(90210)})
 	addSignSized(&timber, &lettering, creditX, valleyGround(creditX, creditZ), creditZ,
 		signYawTo(creditX, creditZ, 14, -8), 1.9, 0.85,
 		[]string{"作者", "lomoalbert@gmail.com"})
@@ -225,6 +228,7 @@ func Plaza() *Scene {
 			coasterGlass,
 		}, levelParts...),
 		Platforms: platforms,
+		Obstacles: obstacles,
 		Panorama:  valleyPanorama(),
 		SunDir:    [3]float32{0.35, 0.70, 0.60},
 		SunColor:  [3]float32{1.00, 0.95, 0.84},

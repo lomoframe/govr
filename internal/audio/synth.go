@@ -300,6 +300,148 @@ func synthBrake(r *noise) []float32 {
 	return pcm
 }
 
+// synthEngine is the motorcycle's idle-to-speed loop: a 26 Hz firing pulse
+// with harmonics over a filtered intake rumble. It is 0.5 s long, exactly 13
+// firing cycles, so looping it does not beat against the pulse.
+func synthEngine(r *noise) []float32 {
+	const dur = float32(0.5)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp, hp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		phase := math.Mod(float64(t*26), 1)
+		fire := float32(math.Exp(-9 * phase))
+		body := sinf(twoPi*26*t)*0.55 + sinf(twoPi*52*t)*0.30 + sinf(twoPi*78*t)*0.12
+		lp += 0.07 * (r.next() - lp)
+		hp += 0.45 * (r.next() - hp)
+		// Intake hiss rides the pulse; the lowpassed layer gives the thump.
+		pcm[i] = body*0.55*(0.55+0.45*fire) + lp*1.6 + (r.next()-hp)*0.07*fire
+	}
+	loopify(pcm, samples(0.08))
+	normalize(pcm, 0.75)
+	return pcm
+}
+
+// synthWater is the shallow-water loop while the bike crosses the lake:
+// band-limited rushing noise with scattered bubbles.
+func synthWater(r *noise) []float32 {
+	const dur = float32(1.0)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp, hp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		x := r.next()
+		lp += 0.20 * (x - lp)
+		hp += 0.015 * (x - hp)
+		swell := 0.72 + 0.28*sinf(twoPi*3.1*t)
+		pcm[i] = (lp - hp) * 2.3 * swell
+	}
+	// Bubbles: short rising blips, written with wrap-around so the loop seam
+	// never cuts one in half.
+	for b := 0; b < 20; b++ {
+		start := 0.5 * (r.next() + 1) * (dur - 0.12)
+		s0 := int(start * sampleRate)
+		ln := samples(0.02 + 0.04*0.5*(r.next()+1))
+		f := 260 + 760*0.5*(r.next()+1)
+		for k := 0; k < ln; k++ {
+			t := float32(k) / sampleRate
+			env := float32(math.Exp(-70 * float64(t)))
+			pcm[(s0+k)%n] += sinf(twoPi*f*t) * env * 0.18
+		}
+	}
+	loopify(pcm, samples(0.12))
+	normalize(pcm, 0.60)
+	return pcm
+}
+
+// synthSplash is the spray burst when a bike chops into the water: a bright
+// noise hit that darkens as it decays, plus a handful of droplet plips.
+func synthSplash(r *noise) []float32 {
+	const dur = float32(0.45)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		lp += (0.30 - 0.22*u) * (r.next() - lp)
+		attack := u / 0.01
+		if attack > 1 {
+			attack = 1
+		}
+		env := attack * expf(-5.5*u)
+		pcm[i] = lp * 2.6 * env
+	}
+	for d := 0; d < 9; d++ {
+		s0 := int((0.03 + 0.30*0.5*(r.next()+1)) * sampleRate)
+		ln := samples(0.02 + 0.03*0.5*(r.next()+1))
+		f := 500 + 900*0.5*(r.next()+1)
+		for k := 0; k < ln && s0+k < n; k++ {
+			t := float32(k) / sampleRate
+			pcm[s0+k] += sinf(twoPi*f*t) * float32(math.Exp(-90*float64(t))) * 0.12
+		}
+	}
+	normalize(pcm, 0.70)
+	return pcm
+}
+
+// synthCrash is a motorcycle hitting a tree: a crunch of broadband noise, three
+// detuned metal partials ringing out and a low thud underneath.
+func synthCrash(r *noise) []float32 {
+	const dur = float32(0.9)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	metal := [3]float32{322, 547, 871}
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		lp += 0.55 * (r.next() - lp)
+		crunch := (r.next() - lp) * 1.5 * expf(-16*t)
+		ring := float32(0)
+		for k, f := range metal {
+			ring += sinf(twoPi*f*t) * expf(-(4.5+1.5*float32(k))*t) * 0.18
+		}
+		thud := sinf(twoPi*(62-18*t/dur)*t) * expf(-6*t) * 0.55
+		// A few sharper knocks as the bike tumbles.
+		pcm[i] = crunch + ring + thud
+	}
+	for k := 0; k < 5; k++ {
+		s0 := int((0.06 + 0.5*0.5*(r.next()+1)) * sampleRate)
+		ln := samples(0.02)
+		amp := 0.25 + 0.35*0.5*(r.next()+1)
+		for j := 0; j < ln && s0+j < n; j++ {
+			pcm[s0+j] += r.next() * amp * expf(-40*float32(j)/float32(ln))
+		}
+	}
+	normalize(pcm, 0.85)
+	return pcm
+}
+
+// synthStartle is a small animal's alarm cry: a quick rising squeal with a
+// wobble and a breath of noise. It is short so a herd can chirp over itself.
+func synthStartle(r *noise) []float32 {
+	const dur = float32(0.3)
+	n := samples(dur)
+	pcm := make([]float32, n)
+	var lp float32
+	for i := range pcm {
+		t := float32(i) / sampleRate
+		u := t / dur
+		f := 520 + 620*u + 45*sinf(twoPi*23*t)
+		attack := u / 0.02
+		if attack > 1 {
+			attack = 1
+		}
+		env := attack * expf(-3.4*u)
+		lp += 0.3 * (r.next() - lp)
+		pcm[i] = (sinf(twoPi*f*t)*0.45 + sinf(twoPi*2*f*t)*0.12 + lp*0.5) * env
+	}
+	normalize(pcm, 0.55)
+	return pcm
+}
+
 // loopify cross-fades the tail into the head so the buffer loops without a
 // click.
 func loopify(buf []float32, fade int) {

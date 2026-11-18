@@ -111,6 +111,14 @@ func addValleyPath(b *builder) {
 // scatter places count props on deterministic spots of the floor, skipping the
 // lake and the footpath so the valley keeps clear water and a walkable trail.
 func scatter(b *builder, count, seed int, place func(*builder, float32, float32, int)) {
+	scatterObstacles(b, count, seed, place, nil, nil)
+}
+
+// scatterObstacles is scatter plus an optional collision sink: every accepted
+// placement records a footprint of radiusOf(index) so the motorcycle can hit
+// exactly the trunks and boulders that were drawn, not a re-derived guess.
+func scatterObstacles(b *builder, count, seed int, place func(*builder, float32, float32, int),
+	sink *[]Obstacle, radiusOf func(int) float32) {
 	placed := 0
 	for i := 0; placed < count && i < count*40; i++ {
 		x := (hash01(seed+i*3)*2 - 1) * 330
@@ -128,8 +136,22 @@ func scatter(b *builder, count, seed int, place func(*builder, float32, float32,
 			continue // leave the camps clear
 		}
 		place(b, x, z, i)
+		if sink != nil && radiusOf != nil {
+			*sink = append(*sink, Obstacle{X: x, Z: z, Radius: radiusOf(i)})
+		}
 		placed++
 	}
+}
+
+// treeObstacleRadius is the trunk footprint of the tree scatter would build for
+// this index, plus a little clearance so the bike does not clip the bark.
+func treeObstacleRadius(seed int) float32 {
+	return 0.32 + 0.2*hash01(seed*13+3) + 0.3
+}
+
+// rockObstacleRadius is the boulder footprint of addRock for this index.
+func rockObstacleRadius(seed int) float32 {
+	return (0.9 + 2.2*hash01(seed*29+5)) * 0.85
 }
 
 func addTree(b *builder, x, z float32, seed int) {
@@ -179,6 +201,19 @@ func LakeShore() (inner, outer float32) {
 // LakeCentre is the middle of the valley lake, used to place shore life.
 func LakeCentre() (float32, float32) { return lakeCX, lakeCZ }
 
+// LakeSurfaceY is the height of the water plane the lake is drawn at.
+func LakeSurfaceY() float32 { return lakeWaterY() }
+
+// ValleyInWater reports whether (x, z) is over open water rather than the
+// shore: the basin floor there lies below the water plane. The surface itself
+// stays walkable (ValleyTop clamps to it), so a vehicle can wade or drive on it.
+func ValleyInWater(x, z float32) bool {
+	if hypotf(x, z+8) > valleyRadius {
+		return false
+	}
+	return valleyGround(x, z) < lakeWaterY()-0.05
+}
+
 // lakeWaterY / lakeWaterR are the water plane and its radius, derived from the
 // basin shape so the shoreline features can follow it.
 func lakeWaterY() float32 { return valleyY - lakeWaterDrop }
@@ -212,17 +247,17 @@ func nearCamp(x, z, radius float32) bool {
 }
 
 // addCamps builds every camp site, each with a different seed so the tent count,
-// the tent styles and which props show up all vary.
-func addCamps(b, fire *builder) {
+// the tent styles and which props show up all vary. Tent footprints are
+// recorded as obstacles for the motorcycle.
+func addCamps(b, fire *builder, obstacles *[]Obstacle) {
 	for i, site := range campSites {
-		addCampAt(b, fire, site[0], site[1], 311+i*97)
+		addCampAt(b, fire, site[0], site[1], 311+i*97, obstacles)
 	}
 }
 
 // addCampAt builds one camp: three or four tents in a ring, a campfire in the
-// middle and a seeded pick of clothesline, motorcycle, cart and lanterns around
-// the outside.
-func addCampAt(b, fire *builder, x, z float32, seed int) {
+// middle and a seeded pick of clothesline, cart and lanterns around the outside.
+func addCampAt(b, fire *builder, x, z float32, seed int, obstacles *[]Obstacle) {
 	tents := 3
 	if hash01(seed*3+1) > 0.45 {
 		tents = 4
@@ -237,6 +272,9 @@ func addCampAt(b, fire *builder, x, z float32, seed int) {
 			kind = 2
 		}
 		addTent(b, tx, tz, float32(a), kind, seed*13+i)
+		if obstacles != nil {
+			*obstacles = append(*obstacles, Obstacle{X: tx, Z: tz, Radius: 1.7})
+		}
 	}
 	addCampfire(b, fire, x, z+0.2)
 
@@ -248,9 +286,8 @@ func addCampAt(b, fire *builder, x, z float32, seed int) {
 	if px, pz := slot(0, 6.2); hash01(seed*19+1) < 0.85 {
 		addClothesline(b, px, pz, float32(hash01(seed*23+2))*math.Pi)
 	}
-	if px, pz := slot(1, 5.8); hash01(seed*29+3) < 0.65 {
-		addMotorcycle(b, fire, px, pz, float32(hash01(seed*31+1))*2*math.Pi)
-	}
+	// Slot 1 used to park a motorcycle prop; it is a real drivable vehicle now
+	// (internal/scene/motorcycle.go), so the camps no longer bake a lookalike.
 	if px, pz := slot(2, 5.6); hash01(seed*37+5) < 0.65 {
 		addCart(b, px, pz, float32(hash01(seed*41+2))*2*math.Pi)
 	}
@@ -527,36 +564,6 @@ func addClothesline(b *builder, x, z, yaw float32) {
 		tentQuad(b, at(x0-0.28, 1.78, 0), at(x0+0.28, 1.78, 0),
 			at(x0+0.28, 1.20, 0), at(x0-0.28, 1.20, 0), c)
 	}
-}
-
-// addMotorcycle parks a low-poly bike: two wheels, a tank, a seat and a lamp.
-func addMotorcycle(b, fire *builder, x, z, yaw float32) {
-	base := valleyGround(x, z)
-	at := func(lx, ly, lz float32) [3]float32 {
-		o := rotateY([3]float32{lx, ly, lz}, yaw)
-		return [3]float32{x + o[0], base + o[1], z + o[2]}
-	}
-	rubber := [3]float32{0.14, 0.14, 0.16}
-	body := [3]float32{0.62, 0.18, 0.16}
-	steel := [3]float32{0.55, 0.56, 0.58}
-	seat := [3]float32{0.22, 0.18, 0.16}
-
-	// Wheels sit with their axle across the bike, so the wheel plane runs along Z.
-	for _, z0 := range []float32{-0.72, 0.72} {
-		w := at(0, 0.35, z0)
-		addWheel(b, w[0], w[1], w[2], 0.35, 0.12, yaw, rubber)
-	}
-	b.box(at(0, 0.72, -0.05), [3]float32{0.34, 0.26, 0.62}, yaw, body)
-	b.box(at(0, 0.66, 0.42), [3]float32{0.30, 0.12, 0.55}, yaw, seat)
-	b.box(at(0, 0.92, -0.58), [3]float32{0.72, 0.06, 0.06}, yaw, steel)
-	for _, side := range []float32{-1, 1} {
-		b.box(at(side*0.16, 0.66, -0.62), [3]float32{0.06, 0.62, 0.06}, yaw, steel)
-	}
-	b.box(at(0.2, 0.36, 0.42), [3]float32{0.05, 0.5, 0.05}, yaw, steel) // kickstand
-	// Head lamp goes in the emissive batch.
-	lamp := at(0, 0.9, -0.74)
-	fire.sphere(lamp[0], lamp[1], lamp[2], 0.1, 3, 5, false,
-		func(float32) [3]float32 { return [3]float32{1.0, 0.92, 0.62} })
 }
 
 // addCart parks a two-wheeled hand cart with a couple of crates in it.

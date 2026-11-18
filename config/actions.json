@@ -16,6 +16,11 @@
          "type": "vector1"
       },
       {
+         "name": "/actions/govr/in/brake",
+         "requirement": "mandatory",
+         "type": "vector1"
+      },
+      {
          "name": "/actions/govr/in/jump",
          "requirement": "mandatory",
          "type": "boolean"
@@ -58,6 +63,11 @@
          "language_tag": "en_US",
          "string": "/actions/govr/in/trigger",
          "localized_string": "Teleport aim"
+      },
+      {
+         "language_tag": "en_US",
+         "string": "/actions/govr/in/brake",
+         "localized_string": "Brake"
       },
       {
          "language_tag": "en_US",
