@@ -91,11 +91,51 @@ func TestRiddenHorseGallopsAndBobs(t *testing.T) {
 	if d := float32(math.Hypot(float64(h.pos[0]-start[0]), float64(h.pos[2]-start[2]))); d < 5 {
 		t.Fatalf("the horse only moved %.1f m", d)
 	}
-	if hi-lo < 0.01 {
+	if hi-lo < 0.005 {
 		t.Fatalf("the camera did not bob with the gallop: range %.3f m", hi-lo)
 	}
 	if absf(a.rigY-(h.pos[1]+horseSeat)) > 0.12 {
 		t.Fatalf("the rider is not riding the horse: rigY=%.2f horse=%.2f", a.rigY, h.pos[1])
+	}
+}
+
+// TestRiddenHorseRunsForwardWithoutCircling: ridden, the horse should hold a
+// heading with a gentle drift and cover ground, not orbit a waypoint.
+func TestRiddenHorseRunsForwardWithoutCircling(t *testing.T) {
+	top, _ := scene.ValleyTop(0, -60)
+	a := &app{
+		rng:         rand.New(rand.NewSource(1)),
+		horseRiding: 0,
+		horses: []horse{{
+			mesh:      0,
+			pos:       mgl32.Vec3{0, top, -60},
+			state:     horseRun,
+			timer:     10,
+			turn:      0.2,
+			turnTimer: 10,
+		}},
+	}
+	start := a.horses[0].pos
+	path := float32(0)
+	last := start
+	for i := 0; i < 180; i++ { // 3 seconds
+		a.updateRiddenHorse(&a.horses[0], 1.0/60)
+		h := a.horses[0]
+		path += float32(math.Hypot(float64(h.pos[0]-last[0]), float64(h.pos[2]-last[2])))
+		last = h.pos
+	}
+	h := a.horses[0]
+	net := float32(math.Hypot(float64(h.pos[0]-start[0]), float64(h.pos[2]-start[2])))
+	if net < 15 {
+		t.Fatalf("the horse only covered %.1f m in 3 s", net)
+	}
+	if path > 0 {
+		if ratio := net / path; ratio < 0.9 {
+			t.Fatalf("the horse is circling: net/path = %.2f", ratio)
+		}
+	}
+	if want := float32(0.2 * 3); math.Abs(float64(h.yaw-want)) > 0.15 {
+		t.Fatalf("heading drifted to %.2f rad, want about %.2f", h.yaw, want)
 	}
 }
 
@@ -119,8 +159,11 @@ func TestRiddenHorseRestsWhenTired(t *testing.T) {
 		t.Fatalf("the tired horse did not rest")
 	}
 	a.updateRiddenHorse(&a.horses[0], 1.0/60)
-	if a.horses[0].speed != 0 {
-		t.Fatalf("the resting horse kept moving: %.1f m/s", a.horses[0].speed)
+	if v := a.horses[0].speed; v < 0.5 || v > 2 {
+		t.Fatalf("a resting horse should walk slowly, not stop: %.1f m/s", v)
+	}
+	if a.horses[0].gaitAmp > 0.45 {
+		t.Fatalf("the resting horse still gallops: amp=%.2f", a.horses[0].gaitAmp)
 	}
 	for i := 0; i < 60*6; i++ {
 		a.updateRiddenHorse(&a.horses[0], 1.0/60)
@@ -158,6 +201,15 @@ func TestBikeKnocksAnAnimalFlying(t *testing.T) {
 	}
 	if an.knock.Len() < 5 {
 		t.Fatalf("the knockback is only %.1f m/s", an.knock.Len())
+	}
+	// It must be punted forward, faster than the bike, so it stays in view.
+	fwd := mgl32.Vec3{0, 0, -1} // bike yaw 0
+	if dot := an.knock[0]*fwd[0] + an.knock[2]*fwd[2]; dot < 0.8*an.knock.Len() {
+		t.Fatalf("the animal was not punted forward: knock=%v", an.knock)
+	}
+	if an.knock.Len() <= a.bikeSpeed {
+		t.Fatalf("the animal (%.1f m/s) is slower than the bike (%.1f m/s)",
+			an.knock.Len(), a.bikeSpeed)
 	}
 	if an.flee <= 0 || an.grazing {
 		t.Fatalf("the hit animal is not set to flee")

@@ -24,7 +24,7 @@ const (
 	bikeAccel    = 8.5  // m/s² at full throttle
 	bikeBrake    = 16.0 // m/s² at full brake
 	bikeRadius   = 0.55 // collision footprint around the bike
-	bikeSeatDrop = 0.25 // the rig sinks this much so the view sits at seat height
+	bikeSeatDrop = 0.16 // the rig sinks this much so the view sits at seat height
 	// bikeSeatBack is how far the rider's eyes sit behind the bike's centre.
 	// The player asked for the seat to be higher and a little further forward:
 	// the eyes are now over the tank rather than behind it.
@@ -201,14 +201,21 @@ func (a *app) hitAnimalsOnBike() {
 		if dx*dx+dz*dz > r*r {
 			continue
 		}
-		dir := mgl32.Vec3{dx, 0, dz}
-		if dir.Len() < 0.01 {
-			dir = mgl32.Vec3{-sinf(a.bikeYaw), 0, -cosf(a.bikeYaw)}
+		// The animal is punted forward faster than the bike, so it stays in the
+		// rider's view instead of being left behind; a little sideways offset
+		// depending on which side it was clipped keeps it from looking scripted.
+		fwd := mgl32.Vec3{-sinf(a.bikeYaw), 0, -cosf(a.bikeYaw)}
+		right := mgl32.Vec3{cosf(a.bikeYaw), 0, -sinf(a.bikeYaw)}
+		side := float32(0)
+		if off := dx*right[0] + dz*right[2]; off > 0.05 {
+			side = 1
+		} else if off < -0.05 {
+			side = -1
 		}
-		dir = dir.Normalize()
+		dir := fwd.Add(right.Mul(side * 0.25)).Normalize()
 		an.airborne = true
-		an.vy = 3.2 + 0.10*a.bikeSpeed
-		an.knock = dir.Mul(4 + 0.25*a.bikeSpeed)
+		an.vy = 3.0 + 0.08*a.bikeSpeed
+		an.knock = dir.Mul(a.bikeSpeed*1.4 + 3)
 		an.spin = (a.rng.Float32()*2 - 1) * 7
 		an.flee = 3.5
 		an.grazing = false
@@ -225,7 +232,7 @@ func (a *app) stepAirborneAnimal(an *animal, dt float32) bool {
 		return false
 	}
 	an.vy -= gravity * dt
-	an.knock = an.knock.Mul(float32(math.Exp(-0.5 * float64(dt))))
+	an.knock = an.knock.Mul(float32(math.Exp(-1.1 * float64(dt))))
 	an.pos[0] += an.knock[0] * dt
 	an.pos[2] += an.knock[2] * dt
 	an.pos[1] += an.vy * dt

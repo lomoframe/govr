@@ -48,6 +48,10 @@ type horse struct {
 	state   int
 	timer   float32
 	target  mgl32.Vec3
+	// Ridden heading drift: a slow turn rate changed every few seconds, so the
+	// horse runs forward with gentle curves instead of circling a waypoint.
+	turn      float32
+	turnTimer float32
 }
 
 // spawnHorses uploads the horse mesh and places the herd.
@@ -147,38 +151,91 @@ func (a *app) updateWildHorse(h *horse, dt float32) {
 	}
 }
 
-// updateRiddenHorse makes the horse gallop freely, rest when tired, and carries
-// the rider.
+// updateRiddenHorse makes the horse gallop forward with a gentle wander, rest
+// by walking slowly, and carries the rider with a smooth, eased bob.
 func (a *app) updateRiddenHorse(h *horse, dt float32) {
 	h.timer -= dt
+	h.turnTimer -= dt
+	if h.turnTimer <= 0 {
+		h.turnTimer = 2 + a.rng.Float32()*3
+		h.turn = (a.rng.Float32()*2 - 1) * 0.22
+	}
 	if h.state == horseRest {
-		h.head += (0.45 - h.head) * minf(1, 3*dt)
-		h.gaitAmp += (0.04 - h.gaitAmp) * minf(1, 4*dt)
-		h.speed = 0
+		h.head += (0.35 - h.head) * minf(1, 3*dt)
+		h.gaitAmp += (0.30 - h.gaitAmp) * minf(1, 3*dt)
+		a.moveHorseHeading(h, 1.3, dt)
 		if h.timer <= 0 {
 			h.state = horseRun
-			h.target = a.pickHorseTarget(h, 30, 60)
 			h.timer = 12 + a.rng.Float32()*6
 		}
 	} else {
 		h.state = horseRun
 		h.head += (0.02 - h.head) * minf(1, 6*dt)
-		h.gaitAmp += (0.8 - h.gaitAmp) * minf(1, 5*dt)
-		a.moveHorse(h, 9.0, dt, 1.5)
-		if h.timer <= 0 || h.speed == 0 {
+		h.gaitAmp += (0.78 - h.gaitAmp) * minf(1, 4*dt)
+		a.moveHorseHeading(h, 9.0, dt)
+		if h.timer <= 0 {
 			h.state = horseRest
 			h.timer = 3 + a.rng.Float32()*3
 		}
 	}
 
-	bob := float32(0.07) * absf(sinf(h.gait)) * (h.gaitAmp / 0.8)
+	// Camera bob: a slow cosine rather than |sin| (whose cusps felt jarring),
+	// low amplitude, and eased so it never snaps.
+	amp := h.gaitAmp / 0.78
+	targetBob := float32(0)
+	if amp > 0.12 {
+		targetBob = (0.012 + 0.028*(0.5-0.5*cosf(h.gait*2))) * amp
+	}
+	a.horseBob += (targetBob - a.horseBob) * minf(1, 6*dt)
+	targetPitch := 0.012 * sinf(h.gait) * amp
+	a.horsePitch += (targetPitch - a.horsePitch) * minf(1, 5*dt)
+
 	a.rigPos = h.pos
-	a.rigY = h.pos[1] + horseSeat + bob
+	a.rigY = h.pos[1] + horseSeat + a.horseBob
 	a.rigYaw = h.yaw
-	a.horsePitch = 0.025 * sinf(h.gait*2) * (h.gaitAmp / 0.8)
 	a.grounded = true
 	a.vy = 0
 	a.inputDir = mgl32.Vec3{}
+}
+
+// moveHorseHeading runs the horse mainly forward: a slow drift, an obstacle
+// veer and a turn back inland at the water/edge. No waypoints, so it roams the
+// whole meadow instead of looping around a point.
+func (a *app) moveHorseHeading(h *horse, speed, dt float32) {
+	h.yaw = wrapAngle(h.yaw + h.turn*dt)
+	fx, fz := -sinf(h.yaw), -cosf(h.yaw)
+
+	if ob, hit := bikeHits(a.obstacles, h.pos[0]+fx*3.5, h.pos[2]+fz*3.5); hit {
+		rx, rz := cosf(h.yaw), -sinf(h.yaw)
+		side := float32(1)
+		if rx*(ob.X-h.pos[0])+rz*(ob.Z-h.pos[2]) > 0 {
+			side = -1
+		}
+		h.yaw = wrapAngle(h.yaw + side*1.8*dt)
+		fx, fz = -sinf(h.yaw), -cosf(h.yaw)
+	}
+
+	nx := h.pos[0] + fx*speed*dt
+	nz := h.pos[2] + fz*speed*dt
+	top, ok := scene.ValleyTop(nx, nz)
+	if !ok || scene.ValleyInWater(nx, nz) {
+		// Turn back toward the middle of the meadow and try again at half pace.
+		dx := float32(0) - h.pos[0]
+		dz := float32(-8) - h.pos[2]
+		want := float32(math.Atan2(float64(-dx), float64(-dz)))
+		h.yaw = wrapAngle(h.yaw + wrapAngle(want-h.yaw)*minf(1, 2.5*dt))
+		fx, fz = -sinf(h.yaw), -cosf(h.yaw)
+		nx = h.pos[0] + fx*speed*0.5*dt
+		nz = h.pos[2] + fz*speed*0.5*dt
+		top, ok = scene.ValleyTop(nx, nz)
+		if !ok || scene.ValleyInWater(nx, nz) {
+			h.speed = 0
+			return
+		}
+	}
+	h.pos = mgl32.Vec3{nx, top, nz}
+	h.speed = speed
+	h.gait += speed * dt * 1.8
 }
 
 // moveHorse walks the horse toward its target, veering around trees, boulders
@@ -256,6 +313,7 @@ func (a *app) mountHorse(i int) {
 	a.carryVel = mgl32.Vec3{}
 	a.glideHeld = false
 	a.horsePitch = 0
+	a.horseBob = 0
 	h.state = horseRun
 	h.timer = 12 + a.rng.Float32()*6
 	h.target = a.pickHorseTarget(h, 30, 60)
@@ -297,6 +355,7 @@ func (a *app) dismountHorse() {
 	a.jumpBuffer, a.dashBuffer = 0, 0
 	a.jumpHeld = true
 	a.horsePitch = 0
+	a.horseBob = 0
 	h.state = horseWalk
 	h.timer = 4 + a.rng.Float32()*3
 	h.target = a.pickHorseTarget(h, 5, 12)

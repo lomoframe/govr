@@ -15,8 +15,6 @@ func HorseMesh() Critter {
 	mane := [3]float32{0.88, 0.87, 0.83}
 	sock := [3]float32{0.98, 0.98, 0.96}
 	muzzle := [3]float32{0.82, 0.72, 0.70}
-	saddle := [3]float32{0.62, 0.13, 0.10}
-	leather := [3]float32{0.33, 0.20, 0.12}
 	hoof := [3]float32{0.18, 0.16, 0.15}
 
 	// Barrel: a long body with chest, rump and belly bulges.
@@ -42,14 +40,6 @@ func HorseMesh() Critter {
 		{1.40, 1.18, 0.12}, {1.12, 1.30, 0.10}, {0.84, 1.34, 0.08}, {0.62, 1.30, 0.06},
 	} {
 		body.sphere(0, t.y, t.z, t.r, 3, 5, false, func(float32) [3]float32 { return mane })
-	}
-
-	// Saddle: a pale pad under a red seat, sitting on the back.
-	body.box([3]float32{0, 1.55, 0.02}, [3]float32{0.40, 0.05, 0.46}, 0, sock)
-	body.box([3]float32{0, 1.61, 0.02}, [3]float32{0.30, 0.06, 0.34}, 0, saddle)
-	body.box([3]float32{0, 1.68, 0.24}, [3]float32{0.22, 0.06, 0.07}, 0, leather)
-	for _, side := range []float32{-1, 1} {
-		body.box([3]float32{side * 0.36, 1.42, 0.02}, [3]float32{0.03, 0.16, 0.03}, 0, leather)
 	}
 
 	// Head in its own mesh, hinged at the top of the neck.

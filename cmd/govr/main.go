@@ -137,6 +137,7 @@ type app struct {
 	horseRiding   int
 	horseJumpHeld bool
 	horsePitch    float32
+	horseBob      float32
 	bikeSplash    *gfx.Splash
 	obstacles     []scene.Obstacle
 	startleCd     float64
