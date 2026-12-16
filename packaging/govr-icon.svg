@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="36%" r="78%">
+      <stop offset="0" stop-color="#1c486e"/>
+      <stop offset="0.55" stop-color="#0d2338"/>
+      <stop offset="1" stop-color="#06111c"/>
+    </radialGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e5dab"/>
+      <stop offset="0.5" stop-color="#6fb1e4"/>
+      <stop offset="1" stop-color="#d8edfb"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.4" stop-color="#fff6d8" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4a86dc"/>
+      <stop offset="1" stop-color="#143a80"/>
+    </linearGradient>
+    <linearGradient id="stone" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f7f2e6"/>
+      <stop offset="0.55" stop-color="#e6dfd0"/>
+      <stop offset="1" stop-color="#c6bda9"/>
+    </linearGradient>
+    <linearGradient id="goldRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f9e7b4"/>
+      <stop offset="0.5" stop-color="#d7a94b"/>
+      <stop offset="1" stop-color="#996f27"/>
+    </linearGradient>
+    <radialGradient id="vig" cx="50%" cy="50%" r="50%">
+      <stop offset="0.55" stop-color="#04101c" stop-opacity="0"/>
+      <stop offset="1" stop-color="#04101c" stop-opacity="0.55"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7df2e8" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#33cdbf" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowGold" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffe9a4" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#f2c14e" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="disc">
+      <circle cx="256" cy="256" r="222"/>
+    </clipPath>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+  </defs>
+
+  <!-- dark plate background -->
+  <rect width="512" height="512" fill="url(#bg)"/>
+
+  <g clip-path="url(#disc)">
+    <!-- sky -->
+    <rect x="30" y="30" width="452" height="452" fill="url(#sky)"/>
+    <circle cx="372" cy="146" r="96" fill="url(#sun)"/>
+
+    <!-- low-poly clouds -->
+    <g fill="#ffffff">
+      <g opacity="0.65" filter="url(#soft)">
+        <ellipse cx="126" cy="150" rx="40" ry="15"/>
+        <ellipse cx="158" cy="142" rx="28" ry="14"/>
+        <ellipse cx="96" cy="157" rx="22" ry="10"/>
+      </g>
+      <g opacity="0.55" filter="url(#soft)">
+        <ellipse cx="344" cy="104" rx="32" ry="12"/>
+        <ellipse cx="370" cy="98" rx="22" ry="10"/>
+        <ellipse cx="322" cy="108" rx="18" ry="8"/>
+      </g>
+    </g>
+
+    <!-- valley -->
+    <path d="M30,404 C110,376 200,388 292,403 C370,416 436,406 482,390 L482,482 L30,482 Z" fill="#6fae5c"/>
+    <path d="M30,436 C140,416 268,430 482,438 L482,482 L30,482 Z" fill="#4e8a50"/>
+    <ellipse cx="205" cy="440" rx="96" ry="12" fill="#0b2333" opacity="0.16" filter="url(#soft)"/>
+    <ellipse cx="310" cy="432" rx="60" ry="15" fill="#e6d6a4"/>
+    <ellipse cx="310" cy="434" rx="52" ry="11" fill="#54b3d9"/>
+    <ellipse cx="308" cy="432" rx="36" ry="6" fill="#84d2ec" opacity="0.75"/>
+
+    <!-- main floating island -->
+    <polygon points="137,332 273,332 251,352 233,372 206,394 190,372 172,356 154,344" fill="#6e6252"/>
+    <polygon points="137,332 190,336 206,394 190,372 172,356 154,344" fill="#857662"/>
+    <polygon points="206,394 233,372 251,352 273,332 236,336" fill="#55493b"/>
+    <path d="M135,328 A70,20 0 0 0 275,328 L275,340 A70,20 0 0 1 135,340 Z" fill="#b0a58d"/>
+    <ellipse cx="205" cy="328" rx="70" ry="20" fill="#efe8d8"/>
+    <ellipse cx="205" cy="328" rx="70" ry="20" fill="none" stroke="#d4a84a" stroke-width="4"/>
+
+    <!-- plaza tower: blue roof, white stone, gold trim -->
+    <g>
+      <rect x="183" y="236" width="44" height="86" fill="url(#stone)"/>
+      <rect x="183" y="236" width="44" height="5" fill="#d9a94a"/>
+      <path d="M183,236 v-11 h8 v5 h4 v-5 h8 v5 h4 v-5 h8 v5 h4 v-5 h8 v11 Z" fill="#f1ebde"/>
+      <rect x="194" y="258" width="7" height="16" rx="3.5" fill="#1c3f6e"/>
+      <rect x="209" y="258" width="7" height="16" rx="3.5" fill="#1c3f6e"/>
+      <rect x="199" y="296" width="12" height="26" rx="6" fill="#1c3f6e"/>
+      <polygon points="205,148 172,226 238,226" fill="url(#roof)"/>
+      <polygon points="205,148 180,226 196,226" fill="#ffffff" opacity="0.12"/>
+      <rect x="168" y="226" width="74" height="6" rx="3" fill="#d9a94a"/>
+      <line x1="205" y1="126" x2="205" y2="150" stroke="#d9a94a" stroke-width="3"/>
+      <circle cx="205" cy="136" r="5" fill="#e7c268"/>
+      <path d="M213,266 h11 v27 l-5.5,-5.5 l-5.5,5.5 Z" fill="#2c62b8" stroke="#d9a94a" stroke-width="1.5"/>
+    </g>
+
+    <!-- vignette: only the backdrop, foreground tokens stay bright -->
+    <circle cx="256" cy="256" r="222" fill="url(#vig)" opacity="0.8"/>
+
+    <!-- flight path up the sky course -->
+    <path d="M258,294 C310,292 350,272 378,244 C392,230 400,216 404,196"
+          fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"
+          stroke-dasharray="1 9" opacity="0.8"/>
+
+    <!-- slab A -->
+    <polygon points="290,308 350,308 334,324 320,340 306,324" fill="#6e6252"/>
+    <path d="M290,302 A30,9 0 0 0 350,302 L350,309 A30,9 0 0 1 290,309 Z" fill="#b0a58d"/>
+    <ellipse cx="320" cy="302" rx="30" ry="9" fill="#efe8d8"/>
+    <ellipse cx="320" cy="302" rx="30" ry="9" fill="none" stroke="#d4a84a" stroke-width="2.5"/>
+
+    <!-- trampoline slab B -->
+    <polygon points="344,258 396,258 382,274 370,294 358,274" fill="#6e6252"/>
+    <path d="M344,252 A26,8 0 0 0 396,252 L396,259 A26,8 0 0 1 344,259 Z" fill="#b0a58d"/>
+    <ellipse cx="370" cy="252" rx="26" ry="8" fill="#d9d2c1"/>
+    <ellipse cx="370" cy="250" rx="30" ry="11" fill="url(#glowCyan)" opacity="0.7"/>
+    <ellipse cx="370" cy="250" rx="21" ry="6" fill="#35d2c2" stroke="#8ff0e6" stroke-width="1.5"/>
+
+    <!-- goal disc C -->
+    <polygon points="374,136 422,136 410,154 398,166 386,154" fill="#6e6252"/>
+    <path d="M374,130 A24,8 0 0 0 422,130 L422,137 A24,8 0 0 1 374,137 Z" fill="#b08a3c"/>
+    <circle cx="398" cy="132" r="42" fill="url(#glowGold)" opacity="0.9"/>
+    <ellipse cx="398" cy="130" rx="26" ry="9" fill="#f6d57e" stroke="#b8862f" stroke-width="2.5"/>
+    <circle cx="375" cy="133" r="2.8" fill="#ffb347"/>
+    <circle cx="421" cy="133" r="2.8" fill="#ffb347"/>
+    <circle cx="398" cy="120" r="2.8" fill="#ffb347"/>
+
+    <!-- boost ring -->
+    <g>
+      <circle cx="402" cy="208" r="50" fill="url(#glowGold)" opacity="0.65"/>
+      <circle cx="402" cy="208" r="38" fill="none" stroke="#f8c85c" stroke-width="8"/>
+      <circle cx="402" cy="208" r="38" fill="none" stroke="#fff3c4" stroke-width="2" opacity="0.9"/>
+    </g>
+  </g>
+
+  <!-- inner edge shadow + gold rim -->
+  <circle cx="256" cy="256" r="222" fill="none" stroke="#04101c" stroke-width="6" opacity="0.5"/>
+  <circle cx="256" cy="256" r="228" fill="none" stroke="url(#goldRim)" stroke-width="10"/>
+  <path d="M31.5,216.4 A228,228 0 0 1 216.4,31.5" fill="none" stroke="#fff3cf" stroke-width="2" opacity="0.5"/>
+</svg>
