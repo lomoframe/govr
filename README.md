@@ -50,6 +50,8 @@ make desktop            # 同上
 make shot               # 渲染 40 帧并写出 docs/overview.png
 make frame              # Steam Frame（ARM64 SteamOS）交叉编译
 make appimage           # 打 Linux amd64/arm64 AppImage
+make release            # 打包 dist/govr-linux-arm64 + AppImage（发布物）
+make deploy             # 把 AppImage 部署到 Steam Frame 头显（见下文）
 ```
 
 **单一可执行文件。** `go build` 出来的 `bin/govr` 就是完整游戏：SteamVR 的 action manifest 与手柄绑定用 `go:embed` 内嵌进二进制（`config/embed.go`），启动时解包到临时目录再交给 `SetActionManifestPath`（该 API 要求磁盘上的绝对路径）；提示牌用的中文字体同样内置（`internal/font/SourceHanSansCN-Signs.otf`，思源黑体的约 15 KB 子集，只含招牌用到的字，OFL-1.1，见同目录许可说明）。因此运行时不需要任何配套文件，拷一个二进制就能跑。
@@ -83,9 +85,11 @@ cp headers/openvr.h headers/openvr_capi.h headers/openvr_driver.h \
 
 **构建**：`make frame` 会调 `scripts/frame-env.sh` 指到 `$(SYS_ARM64)`（默认 `~/.local/aarch64-sysroot`，换位置就 `make frame SYS_ARM64=/path`）。这个脚本设置 `CGO_CFLAGS` / `CGO_CXXFLAGS` / `CGO_LDFLAGS` / `PKG_CONFIG_SYSROOT_DIR`，并给二进制加 `$ORIGIN` 的 RUNPATH。其中 `-Wl,--allow-shlib-undefined` 是给 SDK 版 `libopenvr_api.so` 留的：它把 `vr::CleanupInternalInterfaces` 留给 SteamVR 运行时提供。
 
-**拷到设备**：把 `bin/govr-frame` 和 sysroot 里的 `usr/lib/libopenvr_api.so` 放进同一个目录——RUNPATH 是 `$ORIGIN`，这样不用设 `LD_LIBRARY_PATH`。二进制的 glibc 符号上限是 `GLIBC_2.38`，SteamOS 满足。
+**拷到设备**：只需要 `bin/govr-frame` 一个文件。RUNPATH 是 `$ORIGIN:/opt/steamvr/bin/linuxarm64`，头显上 SteamVR 自带的 `libopenvr_api.so` 就在后一个目录里，不用设 `LD_LIBRARY_PATH`，也不用把客户端库拷到二进制旁边——客户端与运行时天然同版本。二进制的 glibc 符号上限是 `GLIBC_2.38`，SteamOS 满足。
 
-**AppImage**：`make appimage` 生成 `dist/govr-linux-amd64.AppImage` 与 `dist/govr-linux-arm64.AppImage`。包内带 OpenAL、GLEW、`libstdc++`/`libgcc_s`（amd64 另带 jsoncpp）；OpenVR 客户端作为无 SteamVR 环境的回退，检测到系统 SteamVR 时优先用系统版本，避免客户端与运行时版本不匹配。GL/X11 仍用目标机驱动和系统库。需要 `mksquashfs`（`squashfs-tools`）；首次构建会把约 200 KB 的 AppImage runtime 下载到 `~/.cache/govr-appimage`。直接运行依赖系统 FUSE，没有 FUSE 时可用 `./govr-linux-amd64.AppImage --appimage-extract-and-run`（SteamOS 默认缺 `libfuse.so.2`，用这个模式）。
+**AppImage**：`make appimage` 生成 `dist/govr-linux-amd64.AppImage` 与 `dist/govr-linux-arm64.AppImage`。arm64 包（头显用）只带 SteamOS 不随程序提供的 `libopenal.so.1`，取自 `~/.local/frame-libs`（从设备本机拷出的库，脚本会校验其 glibc 符号不超过设备的 `GLIBC_2.39`）；GLEW、GL、X11、`libstdc++`/`libgcc_s` 与 glibc 全部用主机的，OpenVR 客户端不内嵌——它必须与运行中的 SteamVR 一致，二进制靠 RUNPATH 里的 `/opt/steamvr/bin/linuxarm64` 找到它。amd64 包（桌面用）另带 OpenAL、GLEW、`libstdc++`/`libgcc_s`（以及 jsoncpp）和 OpenVR 客户端作为无 SteamVR 环境的回退，检测到系统 SteamVR 时优先用系统版本。GL/X11 仍用目标机驱动和系统库。需要 `mksquashfs`（`squashfs-tools`）；首次构建会把 AppImage 的 type2-runtime 下载到 `~/.cache/govr-appimage`。该 runtime 静态链接了 squashfuse 与 FUSE，主机不需要任何 libfuse：SteamOS 只有 FUSE 3，AppImage 也能原生挂载，不再需要 `--appimage-extract-and-run`。
+
+**部署到 Steam Frame**：`make deploy` 先按 `make release` 打包，再把 AppImage 以发布名上传到头显（`FRAME_HOST` 默认 `frame`，`FRAME_DIR` 默认 `Games/govr`），途中先停掉正在运行的副本（AppImage 是从文件自身挂载的），然后把图标装进 hicolor 主题并写出 `~/.local/share/applications/govr.desktop`，让 Steam 界面列出游戏，最后两端各打印一次 sha256 核对。注意：这会覆盖头显上的文件并杀掉运行中的进程，只在需要部署时执行。
 
 注意：已在 Steam Frame 真机上跑通（该机 GLX 是 zink on Turnip/Adreno，`glxinfo` 显示 `zink Vulkan 1.4(Turnip Adreno)`），VR 以 1728×1728/眼、4x MSAA 正常提交。真机上唯一踩到的坑是桌面窗口的默认帧缓冲 MSAA：ARM64 上默认关掉（`-win-msaa 0`），否则 `glfwSwapBuffers` 会在驱动里 SIGSEGV。
 

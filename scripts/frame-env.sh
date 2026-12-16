@@ -18,7 +18,14 @@ if [ -n "$sysroot" ] && [ -d "$sysroot/usr/lib" ]; then
 	CGO_CXXFLAGS="-O2 -g0 -ffunction-sections -fdata-sections -I$sysroot/usr/include -I$sysroot/usr/include/openvr"
 	# --allow-shlib-undefined: the OpenVR SDK's libopenvr_api.so leaves
 	# vr::CleanupInternalInterfaces for the SteamVR runtime to provide.
-	CGO_LDFLAGS="-L$sysroot/usr/lib -Wl,-rpath-link,$sysroot/usr/lib -Wl,-rpath,\$ORIGIN -Wl,--allow-shlib-undefined -Wl,--gc-sections -Wl,--as-needed"
+	# The headset's SteamVR keeps its libopenvr_api.so in its own bin dir,
+	# which is not on LD_LIBRARY_PATH, so that path is baked in as a RUNPATH:
+	# the client found at runtime always matches the running SteamVR and none
+	# has to ship next to the binary.
+	# The device ships libGLEW.so.2.3 (SONAME libGLEW.so.2.3), the same as the
+	# sysroot, so -lGLEW resolves there: the binary needs a SONAME the headset
+	# already provides and no GLEW has to be shipped next to it.
+	CGO_LDFLAGS="-L$sysroot/usr/lib -Wl,-rpath-link,$sysroot/usr/lib -Wl,-rpath,\$ORIGIN -Wl,-rpath,/opt/steamvr/bin/linuxarm64 -Wl,--allow-shlib-undefined -Wl,--gc-sections -Wl,--as-needed"
 	PKG_CONFIG_SYSROOT_DIR="$sysroot"
 	PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig:$sysroot/usr/share/pkgconfig"
 	export CGO_CFLAGS CGO_CXXFLAGS CGO_LDFLAGS PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_LIBDIR
